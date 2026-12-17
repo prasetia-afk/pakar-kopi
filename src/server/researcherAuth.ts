@@ -83,6 +83,9 @@ export function isServerlessEnvironment(): boolean {
   return Boolean(
     process.env.VERCEL ||
       process.env.VERCEL_ENV ||
+      process.env.CF_PAGES ||
+      process.env.CF_PAGES_URL ||
+      process.env.CF_PAGES_BRANCH ||
       process.env.AWS_LAMBDA_FUNCTION_NAME ||
       process.env.NETLIFY
   );

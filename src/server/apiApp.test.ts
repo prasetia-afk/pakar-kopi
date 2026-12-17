@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import vercelApiHandler from '../../api/index';
+import { onRequest as cfOnRequest } from '../../functions/api/[[path]]';
 
 async function withTestServer(fn: (baseUrl: string) => Promise<void>) {
   const server = http.createServer(vercelApiHandler);
@@ -46,4 +47,40 @@ test('single Vercel api/index.ts routes health, researcher, validation, and 404 
     const unknownJson = (await unknownRes.json()) as { error: string };
     assert.ok(unknownJson.error.includes('tidak ditemukan'));
   });
+});
+
+test('Cloudflare Pages adapter functions/api/[[path]].ts returns JSON for API routes and 404 JSON for unknown routes', async () => {
+  const cfEnv = { CF_PAGES: '1' };
+
+  const healthRes = await cfOnRequest({
+    request: new Request('https://pakar-kopi.pages.dev/api/health'),
+    env: cfEnv,
+  });
+  assert.equal(healthRes.status, 200);
+  assert.ok(healthRes.headers.get('content-type')?.includes('application/json'));
+  const healthJson = (await healthRes.json()) as { ok: boolean };
+  assert.equal(healthJson.ok, true);
+
+  const statusRes = await cfOnRequest({
+    request: new Request('https://pakar-kopi.pages.dev/api/researcher/status'),
+    env: cfEnv,
+  });
+  assert.equal(statusRes.status, 200);
+  const statusJson = (await statusRes.json()) as { configured: boolean; serverless: boolean };
+  assert.equal(typeof statusJson.configured, 'boolean');
+  assert.equal(statusJson.serverless, true);
+
+  const badRegRes = await cfOnRequest({
+    request: new Request('https://pakar-kopi.pages.dev/api/wilayah/regencies/bad'),
+    env: cfEnv,
+  });
+  assert.equal(badRegRes.status, 400);
+
+  const unknownRes = await cfOnRequest({
+    request: new Request('https://pakar-kopi.pages.dev/api/nonexistent'),
+    env: cfEnv,
+  });
+  assert.equal(unknownRes.status, 404);
+  const unknownJson = (await unknownRes.json()) as { error: string };
+  assert.ok(unknownJson.error.includes('tidak ditemukan'));
 });

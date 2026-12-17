@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   BookOpen,
@@ -70,11 +70,20 @@ import type {
 import { downloadTextFile } from './utils/formatters';
 import { AuthGateView } from './views/AuthGateView';
 import { BerandaView } from './views/BerandaView';
-import { DokterKopiView } from './views/DokterKopiView';
-import { KebunPupukView } from './views/KebunPupukView';
 import { OnboardingBlockView } from './views/OnboardingBlockView';
-import { PanenKasView } from './views/PanenKasView';
-import { ResearcherDashboardView } from './views/ResearcherDashboardView';
+
+const DokterKopiView = lazy(() =>
+  import('./views/DokterKopiView').then((m) => ({ default: m.DokterKopiView }))
+);
+const KebunPupukView = lazy(() =>
+  import('./views/KebunPupukView').then((m) => ({ default: m.KebunPupukView }))
+);
+const PanenKasView = lazy(() =>
+  import('./views/PanenKasView').then((m) => ({ default: m.PanenKasView }))
+);
+const ResearcherDashboardView = lazy(() =>
+  import('./views/ResearcherDashboardView').then((m) => ({ default: m.ResearcherDashboardView }))
+);
 
 const THEME_KEY = 'bpk_theme_v1';
 const DEMO_STORAGE_KEY = 'bpk_demo_state_v1';
@@ -1435,6 +1444,13 @@ export default function App() {
           </div>
         )}
 
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              Memuat modul...
+            </div>
+          }
+        >
         {activeTab === 'peneliti' && showResearcherTab && (
           <ResearcherDashboardView
             currentUserUid={userProfile.uid}
@@ -1555,6 +1571,7 @@ export default function App() {
             onDeleteCashbook={handleDeleteCashbook}
           />
         )}
+        </Suspense>
       </main>
 
       {/* Mobile Bottom Tab Bar (Thumb Zone) */}

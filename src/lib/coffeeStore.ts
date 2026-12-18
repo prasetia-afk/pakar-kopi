@@ -14,11 +14,11 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
   OperationType,
   db,
   handleFirestoreError,
 } from './firebase';
+import { isBootstrappedAdminEmail, resolveEffectiveCloudRole } from '../domain/researcherAccess';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -31,6 +31,7 @@ import type {
   HotspotTree,
   OfflineOutboxItem,
   UserProfile,
+  UserRole,
 } from '../types/coffee';
 import { DEMO_COOP_SETTINGS } from '../data/demoSeedData';
 import { sanitizeFirestorePayload, sanitizeFirestoreValue } from './firestoreSanitize';
@@ -129,21 +130,39 @@ export async function ensureCloudUserProfile(
   registrationIdentity?: { fullName?: string; villageName?: string; farmerGroup?: string }
 ): Promise<UserProfile> {
   const userRef = doc(db, 'users', firebaseUser.uid);
-  const isBootstrappedAdmin =
-    firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
-    firebaseUser.emailVerified;
+  const isBootstrappedAdmin = isBootstrappedAdminEmail(firebaseUser.email, firebaseUser.emailVerified);
+
+  let isInAdminsCollection = false;
+  if (firebaseUser.emailVerified) {
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
+      isInAdminsCollection = adminSnap.exists();
+    } catch {
+      isInAdminsCollection = false;
+    }
+  }
+
+  const resolvedRole = resolveEffectiveCloudRole({
+    email: firebaseUser.email,
+    emailVerified: firebaseUser.emailVerified,
+    isInAdminsCollection,
+  });
+  const isAuthorizedResearcher = resolvedRole === 'researcher_admin';
 
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       const existing = snap.data() as UserProfile;
-      if (isBootstrappedAdmin && (existing.role !== 'researcher_admin' || existing.approvalStatus !== 'approved')) {
+      if (isAuthorizedResearcher && (existing.role !== 'researcher_admin' || existing.approvalStatus !== 'approved')) {
         await updateDoc(userRef, {
           role: 'researcher_admin',
           approvalStatus: 'approved',
           updatedAt: serverTimestamp(),
         });
         return { ...existing, role: 'researcher_admin', approvalStatus: 'approved' };
+      }
+      if (!isAuthorizedResearcher && existing.role === 'researcher_admin') {
+        return { ...existing, role: 'farmer_binaan' };
       }
       return existing;
     }
@@ -160,8 +179,8 @@ export async function ensureCloudUserProfile(
       ...(registrationIdentity?.farmerGroup?.trim()
         ? { farmerGroup: registrationIdentity.farmerGroup.trim() }
         : {}),
-      role: isBootstrappedAdmin ? 'researcher_admin' : 'farmer_binaan',
-      approvalStatus: isBootstrappedAdmin ? 'approved' : 'pending',
+      role: resolvedRole,
+      approvalStatus: isBootstrappedAdmin || isAuthorizedResearcher ? 'approved' : 'pending',
       detailMode: 'sederhana',
     };
 
@@ -203,6 +222,44 @@ export async function adminUpdateMemberStatus(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
+  }
+}
+
+export async function adminSetMemberRole(
+  targetUid: string,
+  targetEmail: string,
+  nextRole: UserRole
+): Promise<void> {
+  try {
+    const adminRef = doc(db, 'admins', targetUid);
+    if (nextRole === 'researcher_admin') {
+      const normalizedEmail = targetEmail.trim();
+      if (normalizedEmail.length < 5 || normalizedEmail.length > 200) {
+        throw new Error('Email anggota tidak valid untuk ditambahkan sebagai peneliti.');
+      }
+      const adminSnap = await getDoc(adminRef);
+      if (!adminSnap.exists()) {
+        await setDoc(adminRef, {
+          uid: targetUid,
+          email: normalizedEmail,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await updateDoc(doc(db, 'users', targetUid), {
+        role: 'researcher_admin',
+        approvalStatus: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    await deleteDoc(adminRef);
+    await updateDoc(doc(db, 'users', targetUid), {
+      role: 'farmer_binaan',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `admins/${targetUid}`);
   }
 }
 

@@ -7,6 +7,7 @@ import {
   Printer,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserX,
@@ -19,6 +20,7 @@ import {
   evaluateMemberDues,
 } from '../domain/coopAnalyticsEngine';
 import { getCultivarById } from '../domain/coffeeCultivars';
+import { canManageMemberRole } from '../domain/researcherAccess';
 import { downloadTextFile, formatIdr, formatNumber } from '../utils/formatters';
 import type {
   CashbookEntry,
@@ -30,6 +32,7 @@ import type {
   FieldLog,
   HarvestLog,
   UserProfile,
+  UserRole,
 } from '../types/coffee';
 
 interface ResearcherDashboardViewProps {
@@ -43,6 +46,7 @@ interface ResearcherDashboardViewProps {
   dues: CoopDueRecord[];
   announcements: CoopAnnouncement[];
   onApproveMember: (uid: string, status: UserProfile['approvalStatus']) => Promise<void>;
+  onChangeMemberRole?: (member: UserProfile, nextRole: UserRole) => Promise<void>;
   onToggleDueCell: (memberUid: string, year: number, month: number, nextPaid: boolean) => Promise<void>;
   onSaveAnnouncement: (ann: CoopAnnouncement, isNew: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
@@ -60,6 +64,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   dues,
   announcements,
   onApproveMember,
+  onChangeMemberRole,
   onToggleDueCell,
   onSaveAnnouncement,
   onDeleteAnnouncement,
@@ -73,6 +78,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | UserProfile['approvalStatus']>('all');
   const [memberSearch, setMemberSearch] = useState('');
   const [showAllMembers, setShowAllMembers] = useState(false);
+  const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
 
   // Dues Matrix multi-year & filter
   const [duesYear, setDuesYear] = useState<number>(currentYear);
@@ -324,9 +330,14 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
       {/* Verifikasi & Status Keanggotaan Petani (Searchable & Bounded) */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Verifikasi &amp; Status Keanggotaan Petani ({filteredMembers.length} / {members.length})
-          </h2>
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Verifikasi &amp; Status Keanggotaan Petani ({filteredMembers.length} / {members.length})
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Untuk membuka Mode Peneliti bagi rekan pengurus/peneliti, minta mereka masuk Google sekali lalu klik Jadikan Peneliti.
+            </p>
+          </div>
           <div className="inline-flex flex-wrap gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs">
             {(
               [
@@ -430,6 +441,35 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                       Bekukan
                     </button>
                   )}
+                  {onChangeMemberRole &&
+                    canManageMemberRole({
+                      targetEmail: m.email,
+                      targetUid: m.uid,
+                      actorUid: currentUserUid,
+                    }) && (
+                      <button
+                        type="button"
+                        disabled={updatingRoleUid === m.uid}
+                        onClick={() => {
+                          const nextRole: UserRole =
+                            m.role === 'researcher_admin' ? 'farmer_binaan' : 'researcher_admin';
+                          setUpdatingRoleUid(m.uid);
+                          void onChangeMemberRole(m, nextRole).finally(() => setUpdatingRoleUid(null));
+                        }}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg font-semibold flex items-center gap-1 disabled:opacity-60 ${
+                          m.role === 'researcher_admin'
+                            ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            : 'border border-[#1B4332]/30 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-[#1B4332] dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        {updatingRoleUid === m.uid
+                          ? 'Menyimpan...'
+                          : m.role === 'researcher_admin'
+                            ? 'Turunkan ke Petani'
+                            : 'Jadikan Peneliti'}
+                      </button>
+                    )}
                 </div>
               </div>
             ))

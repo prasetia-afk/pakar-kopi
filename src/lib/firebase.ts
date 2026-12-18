@@ -2,13 +2,14 @@ import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { BOOTSTRAPPED_ADMIN_EMAIL } from '../domain/researcherAccess';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'pebriadriaantoprasetia@mail.ugm.ac.id';
+export { BOOTSTRAPPED_ADMIN_EMAIL };
 
 export enum OperationType {
   CREATE = 'create',

@@ -35,6 +35,13 @@ import {
 } from './weatherHybrid';
 import { DEMO_BLOCKS, DEMO_CASHBOOK_ENTRIES, DEMO_DUES_RECORDS, DEMO_HARVEST_LOGS, DEMO_USERS } from '../data/demoSeedData';
 import { sanitizeFirestorePayload } from '../lib/firestoreSanitize';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  canAccessResearcherMode,
+  canManageMemberRole,
+  isBootstrappedAdminEmail,
+  resolveEffectiveCloudRole,
+} from './researcherAccess';
 
 test('cultivar elevation suitability checks arabika vs robusta', () => {
   const s795 = getCultivarById('arabika_s795');
@@ -466,5 +473,91 @@ test('tidak_diketahui species and expanded Indonesian cultivar catalog work clea
   assert.ok(conv.greenBeanKg > 15 && conv.greenBeanKg < 25);
   assert.ok(conv.grossRevenueIdr > 0);
 });
+
+test('researcher access whitelist enforces Google verified admin / Firestore admins collection and blocks demo mode', () => {
+  assert.equal(isBootstrappedAdminEmail(BOOTSTRAPPED_ADMIN_EMAIL.toUpperCase(), true), true);
+  assert.equal(isBootstrappedAdminEmail(BOOTSTRAPPED_ADMIN_EMAIL, false), false);
+  assert.equal(isBootstrappedAdminEmail('petani@example.com', true), false);
+
+  // Bootstrapped admin and whitelisted admins/{uid} resolve to researcher_admin when emailVerified
+  assert.equal(
+    resolveEffectiveCloudRole({
+      email: BOOTSTRAPPED_ADMIN_EMAIL,
+      emailVerified: true,
+      isInAdminsCollection: false,
+    }),
+    'researcher_admin'
+  );
+  assert.equal(
+    resolveEffectiveCloudRole({
+      email: 'peneliti.tim@ugm.ac.id',
+      emailVerified: true,
+      isInAdminsCollection: true,
+    }),
+    'researcher_admin'
+  );
+  // Regular farmer or unverified user cannot gain researcher_admin
+  assert.equal(
+    resolveEffectiveCloudRole({
+      email: 'petani@gmail.com',
+      emailVerified: true,
+      isInAdminsCollection: false,
+    }),
+    'farmer_binaan'
+  );
+  assert.equal(
+    resolveEffectiveCloudRole({
+      email: 'peneliti.tim@ugm.ac.id',
+      emailVerified: false,
+      isInAdminsCollection: true,
+    }),
+    'farmer_binaan'
+  );
+
+  // Demo mode is always blocked from researcher mode even if profile claims researcher_admin
+  assert.equal(
+    canAccessResearcherMode({ isDemoMode: true, role: 'researcher_admin', approvalStatus: 'approved' }),
+    false
+  );
+  assert.equal(
+    canAccessResearcherMode({ isDemoMode: false, role: 'farmer_binaan', approvalStatus: 'approved' }),
+    false
+  );
+  assert.equal(
+    canAccessResearcherMode({ isDemoMode: false, role: 'researcher_admin', approvalStatus: 'pending' }),
+    false
+  );
+  assert.equal(
+    canAccessResearcherMode({ isDemoMode: false, role: 'researcher_admin', approvalStatus: 'approved' }),
+    true
+  );
+
+  // Self and bootstrapped owner cannot be demoted accidentally
+  assert.equal(
+    canManageMemberRole({
+      targetEmail: BOOTSTRAPPED_ADMIN_EMAIL,
+      targetUid: 'uid-owner',
+      actorUid: 'uid-other-admin',
+    }),
+    false
+  );
+  assert.equal(
+    canManageMemberRole({
+      targetEmail: 'admin2@ugm.ac.id',
+      targetUid: 'uid-admin2',
+      actorUid: 'uid-admin2',
+    }),
+    false
+  );
+  assert.equal(
+    canManageMemberRole({
+      targetEmail: 'anggota@gmail.com',
+      targetUid: 'uid-member',
+      actorUid: 'uid-admin2',
+    }),
+    true
+  );
+});
+
 
 

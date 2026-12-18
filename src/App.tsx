@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { PWAInstallModalButton } from './components/PWAInstallModal';
 import {
-  DEMO_ADMIN_UID,
   DEMO_ANNOUNCEMENTS,
   DEMO_BLOCKS,
   DEMO_CASHBOOK_ENTRIES,
@@ -33,8 +32,10 @@ import {
   DEMO_USERS,
   DEMO_USER_UID,
 } from './data/demoSeedData';
+import { canAccessResearcherMode, canManageMemberRole } from './domain/researcherAccess';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
+  adminSetMemberRole,
   adminUpdateMemberStatus,
   deleteCloudAnnouncement,
   deleteCloudSubDoc,
@@ -64,6 +65,7 @@ import type {
   MainTabId,
   OfflineOutboxItem,
   UserProfile,
+  UserRole,
 } from './types/coffee';
 import { downloadTextFile } from './utils/formatters';
 import { AuthGateView } from './views/AuthGateView';
@@ -87,7 +89,7 @@ const THEME_KEY = 'bpk_theme_v1';
 const DEMO_STORAGE_KEY = 'bpk_demo_state_v1';
 
 interface DemoSnapshot {
-  persona: 'farmer_binaan' | 'researcher_admin';
+  persona: 'farmer_binaan';
   detailMode: DetailMode;
   activeBlockId: string;
   coopSettings: CoopSettings;
@@ -111,9 +113,9 @@ function groupByBlock<T extends { blockId: string }>(items: T[]): Record<string,
   return map;
 }
 
-function buildInitialDemoSnapshot(persona: 'farmer_binaan' | 'researcher_admin' = 'farmer_binaan'): DemoSnapshot {
+function buildInitialDemoSnapshot(): DemoSnapshot {
   return {
-    persona,
+    persona: 'farmer_binaan',
     detailMode: 'profesional',
     activeBlockId: DEMO_BLOCKS[0].id,
     coopSettings: DEMO_COOP_SETTINGS,
@@ -307,40 +309,33 @@ export default function App() {
     hotspotsByBlock,
   ]);
 
-  const enterDemoMode = useCallback(
-    (persona: 'farmer_binaan' | 'researcher_admin' = 'farmer_binaan', useStored = true) => {
-      const effectivePersona: 'farmer_binaan' | 'researcher_admin' = persona;
-      const stored = useStored ? readPersistedDemo() : null;
-      const snap = stored || buildInitialDemoSnapshot(effectivePersona);
-      const demoUser =
-        snap.members.find((m) =>
-          effectivePersona === 'researcher_admin' ? m.uid === DEMO_ADMIN_UID : m.uid === DEMO_USER_UID
-        ) || snap.members[0];
+  const enterDemoMode = useCallback((useStored = true) => {
+    const stored = useStored ? readPersistedDemo() : null;
+    const snap = stored || buildInitialDemoSnapshot();
+    const demoUser = snap.members.find((m) => m.uid === DEMO_USER_UID) || snap.members[0];
 
-      isDemoModeRef.current = true;
-      setIsDemoMode(true);
-      setUserProfile(demoUser);
-      setActivePersona(effectivePersona);
-      setDetailMode(snap.detailMode || 'profesional');
-      setCoopSettings(snap.coopSettings);
-      setMembers(snap.members);
-      setAnnouncements(snap.announcements);
-      setDues(snap.dues);
-      setBlocks(snap.blocks);
-      setActiveBlockId(snap.activeBlockId || snap.blocks[0]?.id || '');
-      setFertilizationsByBlock(snap.fertilizationsByBlock);
-      setHarvestsByBlock(snap.harvestsByBlock);
-      setCashbookByBlock(snap.cashbookByBlock);
-      setFieldLogsByBlock(snap.fieldLogsByBlock);
-      setHotspotsByBlock(snap.hotspotsByBlock);
-      setActiveTab(effectivePersona === 'researcher_admin' ? 'peneliti' : 'beranda');
-      setWorkspaceError(null);
-      setErrorNotice(null);
-      setAuthReady(true);
-      setAuthError(null);
-    },
-    []
-  );
+    isDemoModeRef.current = true;
+    setIsDemoMode(true);
+    setUserProfile(demoUser);
+    setActivePersona('farmer_binaan');
+    setDetailMode(snap.detailMode || 'profesional');
+    setCoopSettings(snap.coopSettings);
+    setMembers(snap.members);
+    setAnnouncements(snap.announcements);
+    setDues(snap.dues);
+    setBlocks(snap.blocks);
+    setActiveBlockId(snap.activeBlockId || snap.blocks[0]?.id || '');
+    setFertilizationsByBlock(snap.fertilizationsByBlock);
+    setHarvestsByBlock(snap.harvestsByBlock);
+    setCashbookByBlock(snap.cashbookByBlock);
+    setFieldLogsByBlock(snap.fieldLogsByBlock);
+    setHotspotsByBlock(snap.hotspotsByBlock);
+    setActiveTab('beranda');
+    setWorkspaceError(null);
+    setErrorNotice(null);
+    setAuthReady(true);
+    setAuthError(null);
+  }, []);
 
   // Load cloud workspace for an approved Firebase user
   const hydrateCloudWorkspace = useCallback(async (profile: UserProfile) => {
@@ -440,8 +435,7 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1' || params.get('demo') === '1') {
-      const initPersona = params.get('persona') === 'peneliti' ? 'researcher_admin' : 'farmer_binaan';
-      enterDemoMode(initPersona, true);
+      enterDemoMode(true);
       return;
     }
 
@@ -824,6 +818,48 @@ export default function App() {
     }
   };
 
+  const handleChangeMemberRole = async (member: UserProfile, nextRole: UserRole) => {
+    if (
+      isDemoMode ||
+      !userProfile ||
+      !canAccessResearcherMode({
+        isDemoMode,
+        role: userProfile.role,
+        approvalStatus: userProfile.approvalStatus,
+      }) ||
+      !canManageMemberRole({
+        targetEmail: member.email,
+        targetUid: member.uid,
+        actorUid: userProfile.uid,
+      })
+    ) {
+      showErrorNotice('Hanya Peneliti / Admin terdaftar yang dapat mengubah peran anggota.');
+      return;
+    }
+    try {
+      await adminSetMemberRole(member.uid, member.email, nextRole);
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.uid === member.uid
+            ? {
+                ...m,
+                role: nextRole,
+                ...(nextRole === 'researcher_admin' ? { approvalStatus: 'approved' } : {}),
+              }
+            : m
+        )
+      );
+      const memberName = member.fullName || member.displayName || member.email;
+      showNotice(
+        nextRole === 'researcher_admin'
+          ? `${memberName} sekarang memiliki akses Mode Peneliti / Admin.`
+          : `${memberName} dikembalikan menjadi Petani Binaan.`
+      );
+    } catch (err) {
+      showErrorNotice(formatUiError(err, 'Gagal memperbarui peran anggota.'));
+    }
+  };
+
   const handleToggleDueCell = async (memberUid: string, year: number, month: number, nextPaid: boolean) => {
     const dueId = `due-${memberUid}-${year}-${month}`;
     const existing = dues.find((d) => d.memberUid === memberUid && d.year === year && d.month === month);
@@ -891,7 +927,14 @@ export default function App() {
 
   const handleSwitchPersona = (persona: 'farmer_binaan' | 'researcher_admin') => {
     setMenuOpen(false);
-    if (persona === 'researcher_admin') {
+    if (
+      persona === 'researcher_admin' &&
+      canAccessResearcherMode({
+        isDemoMode,
+        role: userProfile?.role,
+        approvalStatus: userProfile?.approvalStatus,
+      })
+    ) {
       setActivePersona('researcher_admin');
       setActiveTab('peneliti');
       return;
@@ -1000,8 +1043,8 @@ export default function App() {
         onGoogleLogin={handleGoogleLogin}
         onRefreshApproval={handleRefreshApproval}
         onSignOut={handleSignOut}
-        onEnterDemoMode={(role) => {
-          enterDemoMode(role || 'farmer_binaan', true);
+        onEnterDemoMode={() => {
+          enterDemoMode(true);
         }}
       />
     );
@@ -1030,7 +1073,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => enterDemoMode('farmer_binaan', true)}
+              onClick={() => enterDemoMode(true)}
               className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               Mode Pratinjau
@@ -1058,13 +1101,17 @@ export default function App() {
         defaultFarmerGroup={userProfile.farmerGroup || ''}
         userEmail={userProfile.email}
         onSignOut={handleSignOut}
-        onEnterDemoMode={() => enterDemoMode('farmer_binaan', true)}
+        onEnterDemoMode={() => enterDemoMode(true)}
         onSaveBlock={handleSaveBlock}
       />
     );
   }
 
-  const canSwitchToResearcher = true;
+  const canSwitchToResearcher = canAccessResearcherMode({
+    isDemoMode,
+    role: userProfile.role,
+    approvalStatus: userProfile.approvalStatus,
+  });
   const showResearcherTab = canSwitchToResearcher && activePersona === 'researcher_admin';
 
   const navTabs: { id: MainTabId; label: string; mobileLabel: string; icon: React.ReactNode }[] = [
@@ -1393,6 +1440,7 @@ export default function App() {
             dues={dues}
             announcements={announcements}
             onApproveMember={handleApproveMember}
+            onChangeMemberRole={handleChangeMemberRole}
             onToggleDueCell={handleToggleDueCell}
             onSaveAnnouncement={handleSaveAnnouncement}
             onDeleteAnnouncement={handleDeleteAnnouncement}

@@ -22,7 +22,7 @@ interface AuthGateViewProps {
   onGoogleLogin: (identity: { fullName: string; villageName: string; farmerGroup: string }) => Promise<void>;
   onRefreshApproval: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onEnterDemoMode: (role?: 'farmer_binaan' | 'researcher_admin') => void;
+  onEnterDemoMode: () => void;
 }
 
 export const AuthGateView: React.FC<AuthGateViewProps> = ({
@@ -252,27 +252,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             </form>
 
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
-                Ingin meninjau seluruh modul agronomi kopi, Dokter Kopi, dan dasbor riset terlebih dahulu?
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center leading-relaxed">
+                Ingin meninjau modul agronomi kopi, Dokter Kopi, dan pembukuan petani terlebih dahulu? Mode Peneliti /
+                Pengurus hanya dapat diakses melalui akun Google yang terdaftar.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => onEnterDemoMode('farmer_binaan')}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
-                >
-                  <Compass className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
-                  Pratinjau Mode Petani
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEnterDemoMode('researcher_admin')}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#B58328]" aria-hidden="true" />
-                  Pratinjau Mode Peneliti / Admin
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onEnterDemoMode()}
+                className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
+              >
+                <Compass className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+                Pratinjau Mode Petani
+              </button>
             </div>
           </section>
         )}

@@ -4,6 +4,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   query,
@@ -19,6 +20,7 @@ import {
   handleFirestoreError,
 } from './firebase';
 import { isBootstrappedAdminEmail, resolveEffectiveCloudRole } from '../domain/researcherAccess';
+import { isOfflineOrNetworkError } from './offlineWorkspaceCache';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -34,7 +36,13 @@ import type {
   UserRole,
 } from '../types/coffee';
 import { DEMO_COOP_SETTINGS } from '../data/demoSeedData';
-import { sanitizeFirestorePayload, sanitizeFirestoreValue } from './firestoreSanitize';
+import {
+  buildBlockWritePayload,
+  normalizeIntegerFields,
+  resolveOutboxPayload,
+  sanitizeFirestorePayload,
+  sanitizeFirestoreValue,
+} from './firestoreSanitize';
 
 export { sanitizeFirestorePayload, sanitizeFirestoreValue };
 
@@ -74,51 +82,68 @@ export function enqueueOfflineItem(item: Omit<OfflineOutboxItem, 'id' | 'created
   return next;
 }
 
-export async function flushOfflineOutbox(): Promise<{ flushed: number; remaining: OfflineOutboxItem[] }> {
+export async function flushOfflineOutbox(): Promise<{
+  flushed: number;
+  remaining: OfflineOutboxItem[];
+  permissionDenied: boolean;
+}> {
   const items = readOfflineOutbox();
   if (items.length === 0 || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-    return { flushed: 0, remaining: items };
+    return { flushed: 0, remaining: items, permissionDenied: false };
   }
   const remaining: OfflineOutboxItem[] = [];
   let flushed = 0;
+  let permissionDenied = false;
 
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (permissionDenied) {
+      remaining.push(item);
+      continue;
+    }
     try {
       const ref = doc(db, item.collectionPath, item.docId);
+      const isUserProfileDoc = item.collectionPath === 'users';
+      const isDueDoc = item.collectionPath === 'coop_dues';
       const needsUpdatedAt =
-        item.collectionPath === 'blocks' || item.collectionPath.endsWith('/hotspot_trees');
+        item.collectionPath === 'blocks' ||
+        item.collectionPath.endsWith('/hotspot_trees') ||
+        isUserProfileDoc ||
+        isDueDoc;
       if (item.action === 'delete') {
         await deleteDoc(ref);
       } else if (item.action === 'update') {
-        const cleaned = sanitizeFirestorePayload(item.payload);
-        delete cleaned.ownerUid;
-        delete cleaned.blockId;
-        delete cleaned.rowIndex;
-        delete cleaned.treeIndex;
-        delete cleaned.createdAt;
-        delete cleaned.updatedAt;
+        const cleaned = resolveOutboxPayload(item.payload, 'update', deleteField());
         await updateDoc(ref, {
           ...cleaned,
           ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
         });
       } else {
-        const cleaned = sanitizeFirestorePayload(item.payload);
-        delete cleaned.createdAt;
-        delete cleaned.updatedAt;
+        const cleaned = resolveOutboxPayload(item.payload, 'set', deleteField());
         await setDoc(ref, {
           ...cleaned,
-          createdAt: serverTimestamp(),
+          ...(isDueDoc ? {} : { createdAt: serverTimestamp() }),
           ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
         });
       }
       flushed += 1;
-    } catch {
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+      if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+        permissionDenied = true;
+      }
       remaining.push(item);
     }
   }
 
   writeOfflineOutbox(remaining);
-  return { flushed, remaining };
+  return { flushed, remaining, permissionDenied };
+}
+
+export async function fetchFreshCloudUserProfileFromServer(uid: string): Promise<UserProfile | null> {
+  const snap = await getDocFromServer(doc(db, 'users', uid));
+  if (!snap.exists()) return null;
+  return snap.data() as UserProfile;
 }
 
 export function makeSafeId(prefix: string): string {
@@ -132,10 +157,14 @@ export async function ensureCloudUserProfile(
   const userRef = doc(db, 'users', firebaseUser.uid);
   const isBootstrappedAdmin = isBootstrappedAdminEmail(firebaseUser.email, firebaseUser.emailVerified);
 
+  const preferServer = typeof navigator === 'undefined' || navigator.onLine !== false;
   let isInAdminsCollection = false;
   if (firebaseUser.emailVerified) {
     try {
-      const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
+      const adminRef = doc(db, 'admins', firebaseUser.uid);
+      const adminSnap = preferServer
+        ? await getDocFromServer(adminRef).catch(() => getDoc(adminRef))
+        : await getDoc(adminRef);
       isInAdminsCollection = adminSnap.exists();
     } catch {
       isInAdminsCollection = false;
@@ -150,7 +179,9 @@ export async function ensureCloudUserProfile(
   const isAuthorizedResearcher = resolvedRole === 'researcher_admin';
 
   try {
-    const snap = await getDoc(userRef);
+    const snap = preferServer
+      ? await getDocFromServer(userRef).catch(() => getDoc(userRef))
+      : await getDoc(userRef);
     if (snap.exists()) {
       const existing = snap.data() as UserProfile;
       if (isAuthorizedResearcher && (existing.role !== 'researcher_admin' || existing.approvalStatus !== 'approved')) {
@@ -214,13 +245,36 @@ export async function adminUpdateMemberStatus(
   approvalStatus: UserProfile['approvalStatus'],
   rejectionReason?: string
 ): Promise<void> {
+  const payload = {
+    approvalStatus,
+    ...(rejectionReason !== undefined ? { rejectionReason } : {}),
+  };
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOfflineItem({
+      collectionPath: 'users',
+      docId: targetUid,
+      action: 'update',
+      payload,
+      label: `Status anggota (${approvalStatus})`,
+    });
+    return;
+  }
   try {
     await updateDoc(doc(db, 'users', targetUid), {
-      approvalStatus,
-      ...(rejectionReason !== undefined ? { rejectionReason } : {}),
+      ...payload,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      enqueueOfflineItem({
+        collectionPath: 'users',
+        docId: targetUid,
+        action: 'update',
+        payload,
+        label: `Status anggota (${approvalStatus})`,
+      });
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
   }
 }
@@ -364,9 +418,9 @@ export async function loadCloudBlockDetails(blockId: string): Promise<{
 
 export async function saveCloudBlock(block: CoffeeBlock, isNew: boolean): Promise<void> {
   const { id, createdAt: _c, updatedAt: _u, ...rest } = block;
-  const cleanRest = sanitizeFirestorePayload(rest);
+  const outboxPayload = buildBlockWritePayload(rest, { isNew, forOutbox: true });
+
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    const outboxPayload = isNew ? cleanRest : (({ ownerUid: _o, ...updatable }) => updatable)(cleanRest);
     enqueueOfflineItem({
       collectionPath: 'blocks',
       docId: id,
@@ -379,27 +433,34 @@ export async function saveCloudBlock(block: CoffeeBlock, isNew: boolean): Promis
 
   try {
     const ref = doc(db, 'blocks', id);
+    const directPayload = buildBlockWritePayload(rest, {
+      isNew,
+      forOutbox: false,
+      deleteFieldValue: deleteField(),
+    });
     if (isNew) {
       await setDoc(ref, {
-        ...cleanRest,
+        ...directPayload,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
-      const { ownerUid: _o, ...updatable } = cleanRest;
-      const updatePatch: Record<string, unknown> = {
-        ...updatable,
+      await updateDoc(ref, {
+        ...directPayload,
         updatedAt: serverTimestamp(),
-      };
-      if ('bmkgAdm4Code' in rest && !rest.bmkgAdm4Code) {
-        updatePatch.bmkgAdm4Code = deleteField();
-      }
-      if ('bmkgAdm4Label' in rest && !rest.bmkgAdm4Label) {
-        updatePatch.bmkgAdm4Label = deleteField();
-      }
-      await updateDoc(ref, updatePatch);
+      });
     }
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      enqueueOfflineItem({
+        collectionPath: 'blocks',
+        docId: id,
+        action: isNew ? 'set' : 'update',
+        payload: outboxPayload,
+        label: `${isNew ? 'Daftar' : 'Perbarui'} blok ${block.blockName}`,
+      });
+      return;
+    }
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `blocks/${id}`);
   }
 }
@@ -413,7 +474,7 @@ export async function saveCloudSubDoc(
   isNew = true
 ): Promise<void> {
   const path = `blocks/${blockId}/${subcollection}`;
-  const cleanPayload = sanitizeFirestorePayload(payload);
+  const cleanPayload = normalizeIntegerFields(sanitizeFirestorePayload(payload));
   delete cleanPayload.id;
   delete cleanPayload.createdAt;
   delete cleanPayload.updatedAt;
@@ -448,6 +509,19 @@ export async function saveCloudSubDoc(
       });
     }
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      const outboxPayload = isNew
+        ? cleanPayload
+        : (({ ownerUid: _o, blockId: _b, rowIndex: _r, treeIndex: _t, ...updatable }) => updatable)(cleanPayload);
+      enqueueOfflineItem({
+        collectionPath: path,
+        docId,
+        action: isNew ? 'set' : 'update',
+        payload: outboxPayload,
+        label,
+      });
+      return;
+    }
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `${path}/${docId}`);
   }
 }
@@ -472,24 +546,57 @@ export async function deleteCloudSubDoc(
   try {
     await deleteDoc(doc(db, path, docId));
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      enqueueOfflineItem({
+        collectionPath: path,
+        docId,
+        action: 'delete',
+        payload: {},
+        label,
+      });
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, `${path}/${docId}`);
   }
 }
 
 export async function saveCloudDue(due: CoopDueRecord, adminUid: string): Promise<void> {
+  const payload = {
+    memberUid: due.memberUid,
+    year: Math.round(due.year),
+    month: Math.round(due.month),
+    status: due.status,
+    amountIdr: due.amountIdr,
+    ...(due.paidAt ? { paidAt: due.paidAt } : {}),
+    ...(due.note ? { note: due.note } : {}),
+    updatedBy: adminUid,
+  };
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOfflineItem({
+      collectionPath: 'coop_dues',
+      docId: due.id,
+      action: 'set',
+      payload,
+      label: `Iuran ${payload.month}/${payload.year}`,
+    });
+    return;
+  }
   try {
     await setDoc(doc(db, 'coop_dues', due.id), {
-      memberUid: due.memberUid,
-      year: due.year,
-      month: due.month,
-      status: due.status,
-      amountIdr: due.amountIdr,
-      ...(due.paidAt ? { paidAt: due.paidAt } : {}),
-      ...(due.note ? { note: due.note } : {}),
+      ...payload,
       updatedAt: serverTimestamp(),
-      updatedBy: adminUid,
     });
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      enqueueOfflineItem({
+        collectionPath: 'coop_dues',
+        docId: due.id,
+        action: 'set',
+        payload,
+        label: `Iuran ${payload.month}/${payload.year}`,
+      });
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, `coop_dues/${due.id}`);
   }
 }
@@ -499,9 +606,9 @@ export async function saveCloudAnnouncement(ann: CoopAnnouncement, isNew: boolea
     title: ann.title,
     body: ann.body,
     category: ann.category,
-    ...(ann.eventDate ? { eventDate: ann.eventDate } : {}),
-    ...(ann.location ? { location: ann.location } : {}),
-    ...(ann.targetGroup ? { targetGroup: ann.targetGroup } : {}),
+    ...(ann.eventDate ? { eventDate: ann.eventDate } : isNew ? {} : { eventDate: deleteField() }),
+    ...(ann.location ? { location: ann.location } : isNew ? {} : { location: deleteField() }),
+    ...(ann.targetGroup ? { targetGroup: ann.targetGroup } : isNew ? {} : { targetGroup: deleteField() }),
   };
   try {
     const ref = doc(db, 'coop_announcements', ann.id);

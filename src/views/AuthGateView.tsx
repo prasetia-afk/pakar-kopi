@@ -19,6 +19,8 @@ interface AuthGateViewProps {
   authLoading: boolean;
   authError: string | null;
   pendingProfile: UserProfile | null;
+  heldOutboxCount?: number;
+  isOnline?: boolean;
   onGoogleLogin: (identity: { fullName: string; villageName: string; farmerGroup: string }) => Promise<void>;
   onRefreshApproval: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -31,6 +33,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   authLoading,
   authError,
   pendingProfile,
+  heldOutboxCount = 0,
+  isOnline = true,
   onGoogleLogin,
   onRefreshApproval,
   onSignOut,
@@ -71,16 +75,24 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         </div>
 
         <div className="text-center space-y-3">
-          <div className="w-44 h-44 sm:w-48 sm:h-48 mx-auto rounded-3xl border border-[#E6DDD0] dark:border-slate-700 bg-[#F4EDE3] overflow-hidden flex items-center justify-center shadow-sm">
+          <div className="w-44 h-44 sm:w-48 sm:h-48 mx-auto flex items-center justify-center overflow-hidden bg-transparent border-0 shadow-none rounded-none dark:rounded-3xl dark:border dark:border-slate-700 dark:bg-[#F4EDE3] dark:shadow-sm">
             {!brandImgError ? (
-              <img
-                src="/assets/aistudio/Gemini_Generated_Image_51f58b50a311c037_8bd1541f.jpeg"
-                alt="Logo Buku Pakar Kopi"
-                onError={() => setBrandImgError(true)}
-                className="w-full h-full object-cover"
-              />
+              <>
+                <img
+                  src="/assets/logo-kopi-light.png"
+                  alt="Logo Buku Pakar Kopi"
+                  onError={() => setBrandImgError(true)}
+                  className="w-full h-full object-contain dark:hidden"
+                />
+                <img
+                  src="/assets/aistudio/Gemini_Generated_Image_51f58b50a311c037_8bd1541f.jpeg"
+                  alt="Logo Buku Pakar Kopi"
+                  onError={() => setBrandImgError(true)}
+                  className="hidden dark:block w-full h-full object-cover"
+                />
+              </>
             ) : (
-              <span className="text-2xl font-extrabold text-[#3E2723]">BUKU PAKAR KOPI</span>
+              <span className="text-2xl font-extrabold text-[#3E2723] dark:text-[#3E2723]">BUKU PAKAR KOPI</span>
             )}
           </div>
           <h1 className="sr-only">Buku Pakar Kopi</h1>
@@ -114,8 +126,20 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   <strong>{pendingProfile.fullName || pendingProfile.displayName}</strong>.
                   {pendingProfile.rejectionReason
                     ? ` Catatan pengurus: ${pendingProfile.rejectionReason}`
-                    : ' Pengurus koperasi atau peneliti sedang meninjau pengajuan akun Anda.'}
+                    : pendingProfile.approvalStatus === 'suspended'
+                      ? ' Akses aplikasi dan sinkronisasi data Anda dibekukan sementara oleh pengurus koperasi. Silakan selesaikan kewajiban iuran kas bulanan untuk aktivasi ulang.'
+                      : ' Pengurus koperasi atau peneliti sedang meninjau pengajuan akun Anda.'}
                 </p>
+                {heldOutboxCount > 0 && pendingProfile.approvalStatus === 'suspended' && (
+                  <p className="mt-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+                    {heldOutboxCount} catatan kebun offline Anda tetap tersimpan aman di perangkat, namun sinkronisasi ke cloud ditahan sementara hingga akun diaktifkan kembali oleh pengurus.
+                  </p>
+                )}
+                {!isOnline && (
+                  <p className="mt-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Perangkat sedang offline. Hubungkan ke internet untuk memeriksa pembaruan status keanggotaan dari pengurus.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -270,9 +294,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
         <PWAInstallModalButton variant="card" />
 
-        <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-          Buku Pakar Kopi · Agronomi Presisi Puslitkoka &amp; Manajemen Koperasi Kopi
-        </p>
+        <footer className="text-center space-y-1 pt-1">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Buku Pakar Kopi · Agronomi Presisi Puslitkoka &amp; Manajemen Koperasi Kopi
+          </p>
+          <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+            Created and developed by Pebri Adrianto Prasetia
+          </p>
+        </footer>
       </div>
     </div>
   );

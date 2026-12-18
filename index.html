@@ -49,6 +49,49 @@
     </script>
   </head>
   <body class="bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] antialiased selection:bg-[#1B4332] selection:text-white transition-colors duration-150">
+    <div
+      id="pwa-boot-splash"
+      hidden
+      class="hidden fixed inset-0 z-50 bg-[#FAFAF7] dark:bg-[#0B1117] flex-col items-center justify-center p-6 text-center"
+    >
+      <div class="space-y-4">
+        <div class="w-44 h-44 sm:w-48 sm:h-48 mx-auto flex items-center justify-center overflow-hidden bg-transparent border-0 shadow-none rounded-none dark:rounded-3xl dark:border dark:border-slate-700 dark:bg-[#F4EDE3] dark:shadow-sm">
+          <img
+            src="/assets/logo-kopi-light.png"
+            alt="Logo Buku Pakar Kopi"
+            class="w-full h-full object-contain dark:hidden"
+          />
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_51f58b50a311c037_8bd1541f.jpeg"
+            alt="Logo Buku Pakar Kopi"
+            class="hidden dark:block w-full h-full object-cover"
+          />
+        </div>
+        <div class="space-y-1">
+          <p class="text-xs font-medium text-slate-600 dark:text-slate-300">Menyiapkan Buku Pakar Kopi...</p>
+          <p class="text-[11px] text-slate-400 dark:text-slate-500">Created and developed by Pebri Adrianto Prasetia</p>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var isStandalone =
+            (window.matchMedia &&
+              (window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: window-controls-overlay)').matches)) ||
+            window.navigator.standalone === true;
+          if (isStandalone) {
+            var splash = document.getElementById('pwa-boot-splash');
+            if (splash) {
+              splash.hidden = false;
+              splash.classList.remove('hidden');
+              splash.classList.add('flex');
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

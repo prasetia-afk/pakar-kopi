@@ -307,210 +307,212 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
         </div>
       </section>
 
-      {/* Quick Action Grid + Weather Gatekeeper (Collapsible for compact vertical flow) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+      {/* Quick Actions & Agenda (Full-width balanced strip, zero height mismatch) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setIsQuickActionsOpen((o) => !o)}
+            aria-expanded={isQuickActionsOpen}
+            className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left group"
+          >
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                Aksi Cepat Lapangan &amp; Agenda Minggu Ini
+              </h2>
+              {!isQuickActionsOpen && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  3 pintasan cepat lapangan · {activeFieldLogs.length} kasus dipantau
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {isQuickActionsOpen && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {activeFieldLogs.length} kasus dipantau
+                </span>
+              )}
+              <span className="min-h-[30px] min-w-[30px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 group-hover:bg-slate-50 dark:group-hover:bg-slate-800">
+                {isQuickActionsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </span>
+            </div>
+          </button>
+        </div>
+
+        {isQuickActionsOpen && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 pt-1 items-start">
+            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={onQuickHarvest}
+                className="min-h-[56px] p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1B4332] dark:hover:border-emerald-500 text-left flex items-center gap-2.5 transition-colors"
+              >
+                <span className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-[#1B4332] dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <Coins className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                    Catat Panen Cherry
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    Konversi otomatis ke Green Bean 12,5% KA
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigateTab('kebun')}
+                className="min-h-[56px] p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1B4332] dark:hover:border-emerald-500 text-left flex items-center gap-2.5 transition-colors"
+              >
+                <span className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-[#B58328] flex items-center justify-center shrink-0">
+                  <FlaskConical className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                    Catat Pemupukan Blok
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    Penjaga jeda 14–21 hari Dolomit vs Urea/SP-36
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigateTab('dokter')}
+                className="min-h-[56px] p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1B4332] dark:hover:border-emerald-500 text-left flex items-center gap-2.5 transition-colors"
+              >
+                <span className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-[#9B2226] dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Stethoscope className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                    Buka Dokter Kopi
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    Skrining hara, PBKo/Karat Daun &amp; Peta Hotspot
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 pt-2.5 lg:pt-0 lg:pl-4 space-y-1.5">
+              <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+                Agenda &amp; Pengingat Minggu Ini
+              </h3>
+              {activeFieldLogs.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Semua agenda pengawasan OPT &amp; hara terkendali. Lanjutkan pemantauan fenologi rutin.
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {activeFieldLogs.slice(0, 3).map((log) => (
+                    <li
+                      key={log.id}
+                      className="flex items-center justify-between gap-3 text-xs py-1 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{log.targetName}</span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {' '}
+                          · Skor bukti {log.evidenceScore}% · {log.affectedTreesCount ?? 0} pohon
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-300 shrink-0">
+                        Cek ulang: {formatShortDate(log.recheckDate || log.date)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Weather Gatekeeper Panel (Full-width Collapsible Bar & Balanced 2-Zone Expanded Grid) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsWeatherOpen((o) => !o)}
+            aria-expanded={isWeatherOpen}
+            className="flex-1 min-w-[200px] text-left group"
+          >
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              {block.weatherRegime === 'hujan_lebat' ? (
+                <CloudRain className="w-4 h-4 text-sky-600 shrink-0" aria-hidden="true" />
+              ) : block.weatherRegime === 'kemarau' ? (
+                <ThermometerSun className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+              ) : (
+                <Sun className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+              )}
+              <span>Weather Gatekeeper (5 Hari)</span>
+            </h2>
+            <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+              {Number(block.latitude || 0).toFixed(4)}, {Number(block.longitude || 0).toFixed(4)}
+              {weather ? ` · Hujan 5h: ${weather.total5DayRainMm} mm` : ''}
+              {weatherSyncedAt ? ` · ${weatherSyncedAt}` : ''}
+              {!isWeatherOpen ? ` · Regime: ${weatherRegimeLabel}` : ''}
+            </p>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setIsQuickActionsOpen((o) => !o)}
-              aria-expanded={isQuickActionsOpen}
-              className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left group"
+              onClick={() => openLocationModal('gps')}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap"
             >
-              <div className="min-w-0">
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  Aksi Cepat Lapangan &amp; Agenda Minggu Ini
-                </h2>
-                {!isQuickActionsOpen && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    3 pintasan cepat lapangan · {activeFieldLogs.length} kasus dipantau
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {isQuickActionsOpen && (
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {activeFieldLogs.length} kasus dipantau
-                  </span>
-                )}
-                <span className="min-h-[30px] min-w-[30px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 group-hover:bg-slate-50 dark:group-hover:bg-slate-800">
-                  {isQuickActionsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                </span>
-              </div>
+              <MapPin className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+              Lokasi Lahan
             </button>
-          </div>
-
-          {isQuickActionsOpen && (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={onQuickHarvest}
-                  className="min-h-[56px] p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1B4332] dark:hover:border-emerald-500 text-left flex items-center gap-2.5 transition-colors"
-                >
-                  <span className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-[#1B4332] dark:text-emerald-400 flex items-center justify-center shrink-0">
-                    <Coins className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                      Catat Panen Cherry
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      Konversi otomatis ke Green Bean 12,5% KA
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('kebun')}
-                  className="min-h-[56px] p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1B4332] dark:hover:border-emerald-500 text-left flex items-center gap-2.5 transition-colors"
-                >
-                  <span className="w-9 h-9 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-[#B58328] flex items-center justify-center shrink-0">
-                    <FlaskConical className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                      Catat Pemupukan Blok
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      Penjaga jeda 14–21 hari Dolomit vs Urea/SP-36
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('dokter')}
-                  className="min-h-[56px] p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1B4332] dark:hover:border-emerald-500 text-left flex items-center gap-2.5 transition-colors"
-                >
-                  <span className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-[#9B2226] dark:text-rose-400 flex items-center justify-center shrink-0">
-                    <Stethoscope className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
-                      Buka Dokter Kopi
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      Skrining hara, PBKo/Karat Daun &amp; Peta Hotspot
-                    </p>
-                  </div>
-                </button>
-              </div>
-
-              <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
-                  Agenda &amp; Pengingat Minggu Ini
-                </h3>
-                {activeFieldLogs.length === 0 ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Semua agenda pengawasan OPT &amp; hara terkendali. Lanjutkan pemantauan fenologi rutin.
-                  </p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {activeFieldLogs.slice(0, 3).map((log) => (
-                      <li
-                        key={log.id}
-                        className="flex items-center justify-between gap-3 text-xs py-1 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-slate-900 dark:text-slate-100">{log.targetName}</span>
-                          <span className="text-slate-500 dark:text-slate-400">
-                            {' '}
-                            · Skor bukti {log.evidenceScore}% · {log.affectedTreesCount ?? 0} pohon
-                          </span>
-                        </div>
-                        <span className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-300 shrink-0">
-                          Cek ulang: {formatShortDate(log.recheckDate || log.date)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-
-        {/* Weather Gatekeeper Panel (Collapsible) */}
-        <section className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => void fetchWeather(block.latitude, block.longitude, block.bmkgAdm4Code, true)}
+              disabled={weatherLoading}
+              aria-label="Segarkan prakiraan cuaca real-time"
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-semibold hover:bg-[#143326] disabled:opacity-60 flex items-center gap-1 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              Segarkan
+            </button>
             <button
               type="button"
               onClick={() => setIsWeatherOpen((o) => !o)}
               aria-expanded={isWeatherOpen}
-              className="flex-1 min-w-[170px] text-left group"
+              aria-label={isWeatherOpen ? 'Tutup detail Weather Gatekeeper' : 'Buka detail Weather Gatekeeper'}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center gap-1 text-[11px] font-semibold text-[#1B4332] dark:text-emerald-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                {block.weatherRegime === 'hujan_lebat' ? (
-                  <CloudRain className="w-4 h-4 text-sky-600 shrink-0" aria-hidden="true" />
-                ) : block.weatherRegime === 'kemarau' ? (
-                  <ThermometerSun className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                ) : (
-                  <Sun className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                )}
-                <span>Weather Gatekeeper (5 Hari)</span>
-              </h2>
-              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {Number(block.latitude || 0).toFixed(4)}, {Number(block.longitude || 0).toFixed(4)}
-                {weather ? ` · Hujan 5h: ${weather.total5DayRainMm} mm` : ''}
-                {weatherSyncedAt ? ` · ${weatherSyncedAt}` : ''}
-              </p>
+              <span className="hidden sm:inline">{isWeatherOpen ? 'Tutup' : 'Detail 5 Hari'}</span>
+              {isWeatherOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => openLocationModal('gps')}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap"
-              >
-                <MapPin className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
-                Lokasi Lahan
-              </button>
-              <button
-                type="button"
-                onClick={() => void fetchWeather(block.latitude, block.longitude, block.bmkgAdm4Code, true)}
-                disabled={weatherLoading}
-                aria-label="Segarkan prakiraan cuaca real-time"
-                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-semibold hover:bg-[#143326] disabled:opacity-60 flex items-center gap-1 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                Segarkan
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsWeatherOpen((o) => !o)}
-                aria-expanded={isWeatherOpen}
-                aria-label={isWeatherOpen ? 'Tutup detail Weather Gatekeeper' : 'Buka detail Weather Gatekeeper'}
-                className="min-h-[32px] min-w-[32px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                {isWeatherOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </button>
-            </div>
           </div>
+        </div>
 
-          {!isWeatherOpen && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800">
-              <span className="truncate">
-                Regime: <strong>{weatherRegimeLabel}</strong>
-                {block.bmkgAdm4Label || weather?.adm4Label
-                  ? ` · ${block.bmkgAdm4Label || weather?.adm4Label}`
-                  : ''}
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsWeatherOpen(true)}
-                className="text-[#1B4332] dark:text-emerald-300 font-semibold hover:underline shrink-0"
-              >
-                Lihat 5 Hari &amp; Desa BMKG
-              </button>
-            </div>
-          )}
+        {!isWeatherOpen && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+            <span className="truncate">
+              Regime: <strong>{weatherRegimeLabel}</strong>
+              {block.bmkgAdm4Label || weather?.adm4Label
+                ? ` · ${block.bmkgAdm4Label || weather?.adm4Label}`
+                : ' · Prakiraan Koordinat Open-Meteo'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsWeatherOpen(true)}
+              className="text-[#1B4332] dark:text-emerald-300 font-semibold hover:underline shrink-0"
+            >
+              Lihat 5 Hari &amp; Desa BMKG
+            </button>
+          </div>
+        )}
 
-          {isWeatherOpen && (
-            <>
+        {isWeatherOpen && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-center pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="lg:col-span-5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Regime blok: {weatherRegimeLabel}</span>
+                <span>Regime blok: <strong className="text-slate-700 dark:text-slate-200">{weatherRegimeLabel}</strong></span>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
@@ -561,12 +563,12 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
                 </p>
               )}
               {weather && (
-                <>
+                <div className="space-y-1">
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     Sumber:{' '}
                     <strong className="text-slate-700 dark:text-slate-200">
                       {weather.sourceMode === 'bmkg_hybrid'
-                        ? 'Hibrida BMKG Resmi (Hari 1–3) + Open-Meteo (Hari 4–5)'
+                        ? 'Hibrida BMKG (Hari 1–3) + Open-Meteo (Hari 4–5)'
                         : weather.sourceMode === 'bmkg_only'
                           ? 'BMKG Data Terbuka Resmi'
                           : 'Open-Meteo (Koordinat Lahan)'}
@@ -577,44 +579,47 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
                     Total curah hujan 5 hari: <strong className="font-mono tabular-nums">{weather.total5DayRainMm} mm</strong>.{' '}
                     {weather.advisory}
                   </p>
-                  <div className="grid grid-cols-5 gap-1 sm:gap-1.5 pt-1">
-                    {weather.days.map((d) => (
-                      <div
-                        key={d.date}
-                        title={d.weatherDesc || undefined}
-                        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-1 py-1.5 sm:p-2 text-center space-y-0.5"
-                      >
-                        <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">{d.date.slice(5)}</p>
-                        <p className="text-[11px] sm:text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
-                          {d.precipitationMm} mm
-                        </p>
-                        <p className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                          {Math.round(d.tempMin)}–{Math.round(d.tempMax)}°
-                        </p>
-                        <p
-                          className={`text-[9px] font-bold tracking-tight uppercase ${
-                            d.source === 'bmkg'
-                              ? 'text-[#1B4332] dark:text-emerald-400'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {d.source === 'bmkg' ? 'BMKG' : 'OM'}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </>
+                </div>
               )}
-            </>
-          )}
-        </section>
-      </div>
+            </div>
+
+            {weather && (
+              <div className="lg:col-span-7 grid grid-cols-5 gap-1.5 sm:gap-2">
+                {weather.days.map((d) => (
+                  <div
+                    key={d.date}
+                    title={d.weatherDesc || undefined}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-1.5 py-2 sm:p-2.5 text-center space-y-0.5"
+                  >
+                    <p className="text-[10px] sm:text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">{d.date.slice(5)}</p>
+                    <p className="text-[11px] sm:text-xs font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+                      {d.precipitationMm} mm
+                    </p>
+                    <p className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {Math.round(d.tempMin)}–{Math.round(d.tempMax)}°
+                    </p>
+                    <p
+                      className={`text-[9px] font-bold tracking-tight uppercase ${
+                        d.source === 'bmkg'
+                          ? 'text-[#1B4332] dark:text-emerald-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {d.source === 'bmkg' ? 'BMKG' : 'OM'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Announcements & Cooperative Dues */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section
           aria-label="Papan Pengumuman dan Jadwal Kelompok Tani"
-          className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
+          className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3"
         >
           <div className="flex items-start sm:items-center justify-between gap-2.5">
             <div>
@@ -638,7 +643,11 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
 
           {displayedAnnouncements.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">Belum ada pengumuman terbaru.</p>
+            <div className="flex-1 flex items-center justify-center rounded-xl bg-slate-50 dark:bg-slate-800/40 px-4 py-5 text-center">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Belum ada pengumuman terbaru dari pengurus {coopSettings.coopName}.
+              </p>
+            </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {displayedAnnouncements.map((ann) => (
@@ -681,79 +690,99 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
 
         <section
           aria-label="Status Iuran Kas Bulanan Saya"
-          className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5"
+          className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-3"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                Status Iuran Kas Bulanan Saya ({currentYear})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                Nominal standar {formatIdr(coopSettings.defaultMonthlyAmountIdr)}/bln · Jatuh tempo tgl{' '}
-                {coopSettings.dueDayOfMonth}
-              </p>
+          <div className="space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Status Iuran Kas Bulanan Saya ({currentYear})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  Nominal standar {formatIdr(coopSettings.defaultMonthlyAmountIdr)}/bln · Jatuh tempo tgl{' '}
+                  {coopSettings.dueDayOfMonth}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllDuesMonths((v) => !v)}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+              >
+                {showAllDuesMonths ? 'Ringkas' : 'Lihat 12 Bulan'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAllDuesMonths((v) => !v)}
-              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
-            >
-              {showAllDuesMonths ? 'Tutup' : 'Lihat Bulan'}
-            </button>
-          </div>
 
-          <div className="grid grid-cols-2 gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-            <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Bulan Lunas</p>
-              <p className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
-                {duesEval.paidMonthsCount} / 12
-              </p>
+            <div className="grid grid-cols-2 gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Bulan Lunas</p>
+                <p className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
+                  {duesEval.paidMonthsCount} / 12
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Total Dibayar</p>
+                <p className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-[#1B4332] dark:text-emerald-300">
+                  {formatIdr(duesEval.totalPaidYearIdr)}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Total Dibayar</p>
-              <p className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-[#1B4332] dark:text-emerald-300">
-                {formatIdr(duesEval.totalPaidYearIdr)}
-              </p>
-            </div>
+
+            {showAllDuesMonths ? (
+              <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                {duesEval.cells.map((cell) => (
+                  <div
+                    key={cell.month}
+                    className={`p-1.5 rounded-lg border text-center text-[11px] ${
+                      cell.state === 'paid'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : cell.state === 'overdue'
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
+                    }`}
+                  >
+                    <p className="font-bold">{cell.monthShortLabel}</p>
+                    <p>{cell.state === 'paid' ? 'Lunas' : cell.state === 'overdue' ? 'Tunggak' : 'Belum'}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-4 gap-1.5">
+                {duesEval.cells.slice(-4).map((cell) => (
+                  <div
+                    key={cell.month}
+                    className={`p-1.5 rounded-lg border text-center text-[11px] ${
+                      cell.state === 'paid'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : cell.state === 'overdue'
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
+                    }`}
+                  >
+                    <p className="font-bold">{cell.monthShortLabel}</p>
+                    <p>{cell.state === 'paid' ? 'Lunas' : cell.state === 'overdue' ? 'Tunggak' : 'Belum'}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {duesEval.isArrears ? (
-            <p className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+            <p className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
               <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>
                 {duesEval.overdueMonths.length} bulan belum tercatat lunas hingga bulan berjalan.
               </span>
             </p>
           ) : (
-            <p className="text-xs text-emerald-700 dark:text-emerald-300">
+            <p className="text-xs text-emerald-700 dark:text-emerald-300 pt-1 border-t border-slate-100 dark:border-slate-800">
               Tidak ada tunggakan hingga bulan berjalan.
             </p>
-          )}
-
-          {showAllDuesMonths && (
-            <div className="grid grid-cols-4 gap-1.5 pt-0.5">
-              {duesEval.cells.map((cell) => (
-                <div
-                  key={cell.month}
-                  className={`p-1.5 rounded-lg border text-center text-[11px] ${
-                    cell.state === 'paid'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                      : cell.state === 'overdue'
-                        ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                        : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
-                  }`}
-                >
-                  <p className="font-bold">{cell.monthShortLabel}</p>
-                  <p>{cell.state === 'paid' ? 'Lunas' : cell.state === 'overdue' ? 'Tunggak' : 'Belum'}</p>
-                </div>
-              ))}
-            </div>
           )}
         </section>
       </div>
 
       {/* Charts */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
           <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
             Grafik Tonase Bulanan (Cherry vs Green Bean 12,5% KA)

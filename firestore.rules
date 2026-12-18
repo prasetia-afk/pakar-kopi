@@ -48,7 +48,7 @@ service cloud.firestore {
     }
 
     function isBlockOwner(blockId) {
-      return isVerifiedUser() &&
+      return isApprovedMember() &&
         exists(/databases/$(database)/documents/blocks/$(blockId)) &&
         get(/databases/$(database)/documents/blocks/$(blockId)).data.ownerUid == request.auth.uid;
     }
@@ -357,8 +357,8 @@ service cloud.firestore {
     }
 
     match /blocks/{blockId} {
-      allow get: if isValidId(blockId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
-      allow list: if isAdmin() || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(blockId) && (isAdmin() || (isApprovedMember() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isApprovedMember() && resource.data.ownerUid == request.auth.uid);
       allow create: if isValidId(blockId) &&
         isApprovedMember() &&
         isValidCoffeeBlock(incoming()) &&
@@ -382,7 +382,7 @@ service cloud.firestore {
           'hotspotRows', 'hotspotCols',
           'isArchived', 'updatedAt'
         ]);
-      allow delete: if isValidId(blockId) && (isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid));
+      allow delete: if isValidId(blockId) && (isAdmin() || (isApprovedMember() && existing().ownerUid == request.auth.uid));
 
       match /fertilization_logs/{logId} {
         allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));

@@ -45,7 +45,7 @@ interface ResearcherDashboardViewProps {
   fieldLogsByBlock: Record<string, FieldLog[]>;
   dues: CoopDueRecord[];
   announcements: CoopAnnouncement[];
-  onApproveMember: (uid: string, status: UserProfile['approvalStatus']) => Promise<void>;
+  onApproveMember: (uid: string, status: UserProfile['approvalStatus'], rejectionReason?: string) => Promise<void>;
   onChangeMemberRole?: (member: UserProfile, nextRole: UserRole) => Promise<void>;
   onToggleDueCell: (memberUid: string, year: number, month: number, nextPaid: boolean) => Promise<void>;
   onSaveAnnouncement: (ann: CoopAnnouncement, isNew: boolean) => Promise<void>;
@@ -182,6 +182,23 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   }, [members, duesSearch, dues, duesYear, coopSettings.defaultMonthlyAmountIdr, currentYear, currentMonth, duesStatusFilter]);
 
   const displayedDuesRows = showAllDuesRows ? farmerDuesRows : farmerDuesRows.slice(0, 10);
+
+  const memberArrearsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of members) {
+      if (m.role === 'researcher_admin') continue;
+      const evalRes = evaluateMemberDues(
+        m.uid,
+        dues,
+        currentYear,
+        coopSettings.defaultMonthlyAmountIdr,
+        currentYear,
+        currentMonth
+      );
+      map.set(m.uid, evalRes.overdueMonths.length);
+    }
+    return map;
+  }, [members, dues, coopSettings.defaultMonthlyAmountIdr, currentYear, currentMonth]);
 
   const filteredBlocks =
     speciesFilter === 'all' ? blocks : blocks.filter((b) => b.species === speciesFilter);
@@ -408,23 +425,28 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                             : 'Ditolak'}
                     </strong>{' '}
                     · Peran: {m.role === 'researcher_admin' ? 'Peneliti / Pengurus' : 'Petani Binaan'}
+                    {m.role !== 'researcher_admin' && (memberArrearsMap.get(m.uid) || 0) > 0 && (
+                      <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                        · Nunggak {memberArrearsMap.get(m.uid)} bln iuran
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5 no-print shrink-0">
                   {m.approvalStatus !== 'approved' && (
                     <button
                       type="button"
-                      onClick={() => void onApproveMember(m.uid, 'approved')}
+                      onClick={() => void onApproveMember(m.uid, 'approved', '')}
                       className="min-h-[34px] px-3 py-1 rounded-lg bg-[#1B4332] text-white font-semibold flex items-center gap-1"
                     >
                       <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                      Setujui
+                      {m.approvalStatus === 'suspended' ? 'Aktifkan' : 'Setujui'}
                     </button>
                   )}
                   {m.approvalStatus === 'pending' && m.role !== 'researcher_admin' && (
                     <button
                       type="button"
-                      onClick={() => void onApproveMember(m.uid, 'rejected')}
+                      onClick={() => void onApproveMember(m.uid, 'rejected', 'Pendaftaran ditolak pengurus.')}
                       className="min-h-[34px] px-3 py-1 rounded-lg border border-red-200 text-red-600 font-semibold flex items-center gap-1"
                     >
                       <UserX className="w-3.5 h-3.5" aria-hidden="true" />
@@ -434,7 +456,15 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                   {m.approvalStatus === 'approved' && m.role !== 'researcher_admin' && (
                     <button
                       type="button"
-                      onClick={() => void onApproveMember(m.uid, 'suspended')}
+                      onClick={() =>
+                        void onApproveMember(
+                          m.uid,
+                          'suspended',
+                          (memberArrearsMap.get(m.uid) || 0) > 0
+                            ? `Tunggakan iuran kas bulanan (${memberArrearsMap.get(m.uid)} bulan). Silakan lunasi iuran untuk mengaktifkan kembali akses & sinkronisasi.`
+                            : 'Akses dibekukan sementara oleh pengurus koperasi.'
+                        )
+                      }
                       className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-300 text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1"
                     >
                       <UserX className="w-3.5 h-3.5" aria-hidden="true" />
@@ -550,7 +580,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                     {m.slice(0, 3)}
                   </th>
                 ))}
-                <th className="py-2 pl-2 pr-3 text-right font-semibold sticky right-0 bg-slate-50 dark:bg-slate-950 z-20">Total</th>
+                <th className="py-2 pl-2 pr-3 text-right font-semibold sticky right-0 bg-slate-50 dark:bg-slate-950 z-20">Total &amp; Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -564,7 +594,10 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                 displayedDuesRows.map(({ member: m, evalRes }) => (
                   <tr key={m.uid}>
                     <td className="py-2 pl-3 pr-3 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap sticky left-0 bg-white dark:bg-slate-900 z-10">
-                      {m.fullName || m.displayName}
+                      <span>{m.fullName || m.displayName}</span>
+                      {m.approvalStatus === 'suspended' && (
+                        <span className="ml-1.5 text-[10px] font-bold text-red-600 dark:text-red-400">(Dibekukan)</span>
+                      )}
                     </td>
                     {evalRes.cells.map((cell) => (
                       <td key={cell.month} className="py-1.5 px-0.5 text-center">
@@ -585,7 +618,32 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                       </td>
                     ))}
                     <td className="py-2 pl-2 pr-3 text-right font-mono tabular-nums font-bold whitespace-nowrap sticky right-0 bg-white dark:bg-slate-900 z-10">
-                      {formatIdr(evalRes.totalPaidYearIdr)}
+                      <div className="flex items-center justify-end gap-2">
+                        <span>{formatIdr(evalRes.totalPaidYearIdr)}</span>
+                        {m.approvalStatus === 'suspended' ? (
+                          <button
+                            type="button"
+                            onClick={() => void onApproveMember(m.uid, 'approved', '')}
+                            className="px-2 py-0.5 rounded bg-[#1B4332] text-white font-sans text-[10px] font-semibold"
+                          >
+                            Aktifkan
+                          </button>
+                        ) : evalRes.isArrears ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void onApproveMember(
+                                m.uid,
+                                'suspended',
+                                `Tunggakan iuran kas bulanan (${evalRes.overdueMonths.length} bulan pada ${duesYear}). Lunasi iuran ke pengurus untuk mengaktifkan sinkronisasi kembali.`
+                              )
+                            }
+                            className="px-2 py-0.5 rounded border border-amber-300 text-amber-800 dark:text-amber-300 font-sans text-[10px] font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                          >
+                            Bekukan
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))

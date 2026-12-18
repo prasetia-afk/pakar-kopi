@@ -3,7 +3,7 @@ import { Download, Pencil, Plus, Printer, Search, Trash2, X } from 'lucide-react
 import { DualBarChart } from '../components/SimpleCharts';
 import { convertCoffeeHarvest, summarizeBlockFinancials } from '../domain/harvestCashbookEngine';
 import { downloadTextFile, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
-import { parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
+import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -519,13 +519,13 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                         onClick={() => {
                           setEditingHarvest(h);
                           setHDate(h.date);
-                          setHCherryKg(String(h.cherryKg));
-                          setHRedPct(String(h.redCherryPercent));
+                          setHCherryKg(formatDecimalDraft(h.cherryKg));
+                          setHRedPct(formatDecimalDraft(h.redCherryPercent));
                           setHProcess(h.processMethod);
-                          setHDefectPct(String(h.defectPercent ?? 3));
-                          setHMoisturePct(String(h.moisturePercent ?? 12.5));
+                          setHDefectPct(formatDecimalDraft(h.defectPercent ?? 3));
+                          setHMoisturePct(formatDecimalDraft(h.moisturePercent ?? 12.5));
                           setHPriceUnit(h.priceUnit || 'green_bean');
-                          setHPrice(String(h.pricePerKgIdr ?? 100000));
+                          setHPrice(formatDecimalDraft(h.pricePerKgIdr ?? 100000));
                           setHNotes(h.notes || '');
                           setHarvestError(null);
                           setShowHarvestModal(true);

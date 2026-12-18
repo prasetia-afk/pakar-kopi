@@ -6,8 +6,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Droplets,
   Expand,
@@ -86,10 +84,6 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   onOpenNewBlockModal,
 }) => {
   const [subView, setSubView] = useState<SubView>('opt');
-  const scrollRailRef = useRef<HTMLDivElement | null>(null);
-  const optPanelRef = useRef<HTMLDivElement | null>(null);
-  const haraPanelRef = useRef<HTMLDivElement | null>(null);
-  const hotspotPanelRef = useRef<HTMLElement | null>(null);
 
   const [selectedDefId, setSelectedDefId] = useState(COFFEE_DEFICIENCIES[0].id);
   const [defCheckedIds, setDefCheckedIds] = useState<string[]>([]);
@@ -107,42 +101,8 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   const [diagError, setDiagError] = useState<string | null>(null);
   const [showAllFieldLogs, setShowAllFieldLogs] = useState(false);
 
-  const scrollToPanel = (target: SubView) => {
+  const selectPanel = (target: SubView) => {
     setSubView(target);
-    const rail = scrollRailRef.current;
-    const panel =
-      target === 'opt'
-        ? optPanelRef.current
-        : target === 'hara'
-          ? haraPanelRef.current
-          : hotspotPanelRef.current;
-    if (rail && panel) {
-      rail.scrollTo({ left: Math.max(0, panel.offsetLeft - rail.offsetLeft), behavior: 'smooth' });
-    }
-  };
-
-  const handleRailScroll = () => {
-    const rail = scrollRailRef.current;
-    if (!rail) return;
-    const panels: Array<{ id: SubView; el: HTMLElement | null }> = [
-      { id: 'opt', el: optPanelRef.current },
-      { id: 'hara', el: haraPanelRef.current },
-      { id: 'hotspot', el: hotspotPanelRef.current },
-    ];
-    const currentLeft = rail.scrollLeft + 40;
-    let closest: SubView = subView;
-    let minDiff = Number.POSITIVE_INFINITY;
-    for (const p of panels) {
-      if (!p.el) continue;
-      const diff = Math.abs(p.el.offsetLeft - rail.offsetLeft - currentLeft);
-      if (diff < minDiff) {
-        minDiff = diff;
-        closest = p.id;
-      }
-    }
-    if (closest !== subView) {
-      setSubView(closest);
-    }
   };
 
   // Image Lightbox state
@@ -439,7 +399,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
           optType: cleanOpt,
           status: cellStatus,
           severity: cellSeverity,
-          ...(cleanNotes ? { notes: cleanNotes } : {}),
+          notes: cleanNotes,
         };
         setOptimisticHotspots((prev) => ({ ...prev, [key]: updated }));
         await onSaveHotspot(updated, false);
@@ -584,64 +544,55 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             Dokter Kopi — Klinik Skrining Hara &amp; PHT Lapangan
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Geser horizontal antar panel Hama/OPT, Defisiensi Hara &amp; Peta Hotspot · Merek substitusi &amp; takaran sdm/sdt/tutup botol
+            Pilih tab Hama/OPT, Defisiensi Hara, atau Peta Hotspot · Merek substitusi &amp; takaran sdm/sdt/tutup botol
           </p>
         </div>
         <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
-          <div className="inline-flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 max-w-full overflow-x-auto">
+          <div role="tablist" aria-label="Fitur Dokter Kopi" className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 w-full sm:w-auto">
             <button
               type="button"
-              onClick={() => scrollToPanel('opt')}
-              className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              role="tab"
+              aria-selected={subView === 'opt'}
+              onClick={() => selectPanel('opt')}
+              className={`min-h-[36px] px-2 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                 subView === 'opt'
                   ? 'bg-[#1B4332] text-white'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
             >
               <Bug className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Hama &amp; Penyakit (OPT)
+              <span className="sm:hidden">Hama/OPT</span>
+              <span className="hidden sm:inline">Hama &amp; Penyakit</span>
             </button>
             <button
               type="button"
-              onClick={() => scrollToPanel('hara')}
-              className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              role="tab"
+              aria-selected={subView === 'hara'}
+              onClick={() => selectPanel('hara')}
+              className={`min-h-[36px] px-2 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                 subView === 'hara'
                   ? 'bg-[#1B4332] text-white'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
             >
               <Leaf className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Defisiensi Hara
+              <span className="sm:hidden">Hara</span>
+              <span className="hidden sm:inline">Defisiensi Hara</span>
             </button>
             <button
               type="button"
-              onClick={() => scrollToPanel('hotspot')}
-              className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              role="tab"
+              aria-selected={subView === 'hotspot'}
+              onClick={() => selectPanel('hotspot')}
+              className={`min-h-[36px] px-2 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
                 subView === 'hotspot'
                   ? 'bg-[#1B4332] text-white'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
             >
               <Grid3X3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Peta Hotspot ({effectiveHotspots.length})
-            </button>
-          </div>
-          <div className="hidden sm:inline-flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => scrollToPanel(subView === 'hotspot' ? 'hara' : 'opt')}
-              aria-label="Geser panel ke kiri"
-              className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToPanel(subView === 'opt' ? 'hara' : 'hotspot')}
-              aria-label="Geser panel ke kanan"
-              className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <ChevronRight className="w-4 h-4" />
+              <span className="sm:hidden">Hotspot ({effectiveHotspots.length})</span>
+              <span className="hidden sm:inline">Peta Hotspot ({effectiveHotspots.length})</span>
             </button>
           </div>
         </div>
@@ -659,25 +610,15 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         </div>
       )}
 
-      {/* Horizontal Scrollable Modules: 1. OPT | 2. Defisiensi Hara | 3. Peta Hotspot */}
-      <div
-        ref={scrollRailRef}
-        onScroll={handleRailScroll}
-        aria-label="Panel horizontal Hama & Penyakit, Defisiensi Hara, dan Peta Hotspot"
-        className="flex items-start gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory pb-2.5 scroll-smooth"
-      >
+      {/* Vertical-only Switchable Modules (Horizontal swipe between features disabled) */}
+      <div className="space-y-4">
         {/* PANEL 1: HAMA & PENYAKIT (OPT) */}
-        <div
-          ref={optPanelRef}
-          className={`w-[88vw] max-w-[960px] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-2.5 sm:p-3.5 ${
-            subView !== 'opt' ? 'max-h-[420px] overflow-hidden md:max-h-none md:overflow-visible' : ''
-          }`}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        {subView === 'opt' && (
+          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* Left selector & Photo screening */}
-          <div className="lg:col-span-5 space-y-3">
+          <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-20">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   Daftar OPT Utama Kopi ({filteredOpts.length})
                 </h2>
@@ -704,7 +645,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-1.5">
                 {filteredOpts.map((opt) => (
                   <button
                     key={opt.id}
@@ -792,12 +733,12 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                           setOptFilter('all');
                           setSelectedOptId(aiResult.targetId);
                           setOptCheckedIds([]);
-                          scrollToPanel('opt');
+                          selectPanel('opt');
                         } else {
                           setZoneFilterDef('all');
                           setSelectedDefId(aiResult.targetId);
                           setDefCheckedIds([]);
-                          scrollToPanel('hara');
+                          selectPanel('hara');
                         }
                       }}
                       className="text-xs font-bold text-[#1B4332] dark:text-emerald-300 underline"
@@ -1022,17 +963,12 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             </section>
           </div>
         </div>
-        </div>
+        )}
 
         {/* PANEL 2: DEFISIENSI HARA */}
-        <div
-          ref={haraPanelRef}
-          className={`w-[88vw] max-w-[960px] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-2.5 sm:p-3.5 ${
-            subView !== 'hara' ? 'max-h-[420px] overflow-hidden md:max-h-none md:overflow-visible' : ''
-          }`}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-          <div className="lg:col-span-5 space-y-3">
+        {subView === 'hara' && (
+          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+          <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-20">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1062,7 +998,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 </select>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-1.5">
                 {filteredDefs.map((def) => (
                   <button
                     key={def.id}
@@ -1273,15 +1209,11 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             </div>
           </div>
         </div>
-        </div>
+        )}
 
         {/* PANEL 3: HOTSPOT OPT KRONIS (BARIS x POKOK) + EDIT & BLOK BARU */}
-        <section
-          ref={hotspotPanelRef}
-          className={`w-[88vw] max-w-[960px] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3 ${
-            subView !== 'hotspot' ? 'max-h-[420px] overflow-hidden md:max-h-none md:overflow-visible' : ''
-          }`}
-        >
+        {subView === 'hotspot' && (
+        <section className="w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1460,54 +1392,111 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             </div>
           )}
 
-          <div className="overflow-x-auto pb-1">
-            <div
-              className="inline-grid gap-1"
-              style={{ gridTemplateColumns: `40px repeat(${visibleColsCount}, 36px)` }}
-            >
-              <div />
-              {Array.from({ length: visibleColsCount }, (_, t) => {
-                const colNum = visibleColStart + t;
-                return (
-                  <div key={colNum} className="text-center text-[11px] font-mono text-slate-500">
-                    P{colNum}
-                  </div>
-                );
-              })}
-              {Array.from({ length: visibleRowEnd - visibleRowStart + 1 }, (_, r) => {
-                const rowIdx = visibleRowStart + r;
-                return (
-                  <React.Fragment key={rowIdx}>
-                    <div className="flex items-center text-[11px] font-mono font-bold text-slate-500">
-                      B{rowIdx}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-7 overflow-x-auto pb-1">
+              <div
+                className="inline-grid gap-1"
+                style={{ gridTemplateColumns: `40px repeat(${visibleColsCount}, 36px)` }}
+              >
+                <div />
+                {Array.from({ length: visibleColsCount }, (_, t) => {
+                  const colNum = visibleColStart + t;
+                  return (
+                    <div key={colNum} className="text-center text-[11px] font-mono text-slate-500">
+                      P{colNum}
                     </div>
-                    {Array.from({ length: visibleColsCount }, (_, t) => {
-                      const treeIdx = visibleColStart + t;
-                      const found = findEffectiveHotspot(rowIdx, treeIdx);
-                      const isSelected = selectedCell?.row === rowIdx && selectedCell?.tree === treeIdx;
-                      return (
-                        <button
-                          key={`${rowIdx}-${treeIdx}`}
-                          type="button"
-                          onClick={() => void handleCellClick(rowIdx, treeIdx)}
-                          aria-label={`Baris ${rowIdx} Pokok ${treeIdx}${found ? `: ${found.optType} (${found.status})` : ': Sehat'}`}
-                          className={`h-9 rounded-lg border text-[10px] font-mono font-bold transition-colors ${
-                            found?.status === 'active'
-                              ? 'bg-red-600 text-white border-red-700'
-                              : found?.status === 'handling'
-                                ? 'bg-amber-500 text-white border-amber-600'
-                                : found?.status === 'resolved'
-                                  ? 'bg-emerald-600 text-white border-emerald-700'
-                                  : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-400 hover:border-[#1B4332]'
-                          } ${isSelected ? 'ring-2 ring-offset-1 ring-[#1B4332]' : ''}`}
-                        >
-                          {found ? found.optType.slice(0, 3).toUpperCase() : '·'}
-                        </button>
-                      );
-                    })}
-                  </React.Fragment>
-                );
-              })}
+                  );
+                })}
+                {Array.from({ length: visibleRowEnd - visibleRowStart + 1 }, (_, r) => {
+                  const rowIdx = visibleRowStart + r;
+                  return (
+                    <React.Fragment key={rowIdx}>
+                      <div className="flex items-center text-[11px] font-mono font-bold text-slate-500">
+                        B{rowIdx}
+                      </div>
+                      {Array.from({ length: visibleColsCount }, (_, t) => {
+                        const treeIdx = visibleColStart + t;
+                        const found = findEffectiveHotspot(rowIdx, treeIdx);
+                        const isSelected = selectedCell?.row === rowIdx && selectedCell?.tree === treeIdx;
+                        return (
+                          <button
+                            key={`${rowIdx}-${treeIdx}`}
+                            type="button"
+                            onClick={() => void handleCellClick(rowIdx, treeIdx)}
+                            aria-label={`Baris ${rowIdx} Pokok ${treeIdx}${found ? `: ${found.optType} (${found.status})` : ': Sehat'}`}
+                            className={`h-9 rounded-lg border text-[10px] font-mono font-bold transition-colors ${
+                              found?.status === 'active'
+                                ? 'bg-red-600 text-white border-red-700'
+                                : found?.status === 'handling'
+                                  ? 'bg-amber-500 text-white border-amber-600'
+                                  : found?.status === 'resolved'
+                                    ? 'bg-emerald-600 text-white border-emerald-700'
+                                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-400 hover:border-[#1B4332]'
+                            } ${isSelected ? 'ring-2 ring-offset-1 ring-[#1B4332]' : ''}`}
+                          >
+                            {found ? found.optType.slice(0, 3).toUpperCase() : '·'}
+                          </button>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  Daftar Titik Hotspot Blok ({effectiveHotspots.length})
+                </h3>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">Klik untuk edit</span>
+              </div>
+              {effectiveHotspots.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                  Belum ada titik OPT ditandai pada blok ini. Ketuk sel peta untuk menandai titik.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[300px] overflow-y-auto pr-1">
+                  {effectiveHotspots.map((hs) => (
+                    <button
+                      key={hs.id}
+                      type="button"
+                      onClick={() => {
+                        setRowPage(Math.floor((hs.rowIndex - 1) / HOTSPOT_ROWS_PER_PAGE));
+                        setColPage(Math.floor((hs.treeIndex - 1) / HOTSPOT_COLS_PER_PAGE));
+                        setQuickTapMode(false);
+                        setSelectedCell({ row: hs.rowIndex, tree: hs.treeIndex });
+                        syncCellEditorDraft(hs.rowIndex, hs.treeIndex);
+                      }}
+                      className={`w-full py-2 px-2 rounded-lg text-left flex items-center justify-between gap-2 text-xs hover:bg-white dark:hover:bg-slate-900 transition-colors ${
+                        selectedCell?.row === hs.rowIndex && selectedCell?.tree === hs.treeIndex
+                          ? 'bg-white dark:bg-slate-900 ring-1 ring-[#1B4332]'
+                          : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 dark:text-white truncate">
+                          B{hs.rowIndex} · P{hs.treeIndex} — {hs.optType}
+                        </p>
+                        {hs.notes && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{hs.notes}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold shrink-0 ${
+                          hs.status === 'active'
+                            ? 'text-red-600 dark:text-rose-400'
+                            : hs.status === 'handling'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {hs.status === 'active' ? 'Aktif' : hs.status === 'handling' ? 'Ditangani' : 'Terkendali'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1628,6 +1617,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             </form>
           )}
         </section>
+        )}
       </div>
 
       {/* Riwayat Field Log Blok (Bounded for Multi-Year Scale) */}

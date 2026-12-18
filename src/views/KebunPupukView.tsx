@@ -673,8 +673,8 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
         </section>
       )}
 
-      {/* Kiosk Converter & Compact Local Kiosk Prices (Buka-Tutup) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+      {/* Kiosk Converter & Compact Local Kiosk Prices (Full-width balanced accordions, zero side-by-side dead space) */}
+      <div className="space-y-3.5">
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <button
             type="button"
@@ -700,69 +700,74 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           </button>
 
           {isConverterOpen && (
-            <div className="px-3.5 sm:px-4 pb-3.5 sm:pb-4 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label htmlFor="conv-nut" className="block text-[11px] font-semibold mb-1">Unsur Hara</label>
-                  <select
-                    id="conv-nut"
-                    value={convNutrient}
-                    onChange={(e) => {
-                      const nextNut = e.target.value as typeof convNutrient;
-                      setConvNutrient(nextNut);
-                      setConvProduct(NUTRIENT_DEFAULT_PRODUCT[nextNut]);
-                    }}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-                  >
-                    <option value="N">Nitrogen (N)</option>
-                    <option value="P2O5">Fosfat (P₂O₅)</option>
-                    <option value="K2O">Kalium (K₂O)</option>
-                    <option value="MgO">Magnesium (MgO)</option>
-                    <option value="B2O3">Boron (B₂O₃)</option>
-                  </select>
+            <div className="px-3.5 sm:px-4 pb-3.5 sm:pb-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label htmlFor="conv-nut" className="block text-[11px] font-semibold mb-1">Unsur Hara</label>
+                    <select
+                      id="conv-nut"
+                      value={convNutrient}
+                      onChange={(e) => {
+                        const nextNut = e.target.value as typeof convNutrient;
+                        setConvNutrient(nextNut);
+                        setConvProduct(NUTRIENT_DEFAULT_PRODUCT[nextNut]);
+                      }}
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    >
+                      <option value="N">Nitrogen (N)</option>
+                      <option value="P2O5">Fosfat (P₂O₅)</option>
+                      <option value="K2O">Kalium (K₂O)</option>
+                      <option value="MgO">Magnesium (MgO)</option>
+                      <option value="B2O3">Boron (B₂O₃)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="conv-kg" className="block text-[11px] font-semibold mb-1">Target Hara Murni (kg)</label>
+                    <input
+                      id="conv-kg"
+                      type="text"
+                      inputMode="decimal"
+                      value={convTargetKg}
+                      onChange={(e) => setConvTargetKg(sanitizeDecimalDraft(e.target.value))}
+                      placeholder="Contoh: 50 atau 12,5"
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="conv-prod" className="block text-[11px] font-semibold mb-1">Produk di Kios</label>
+                    <select
+                      id="conv-prod"
+                      value={convProduct}
+                      onChange={(e) => setConvProduct(e.target.value as KioskFertilizerKey)}
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                    >
+                      {KIOSK_PRODUCTS.map((p) => (
+                        <option key={p.key} value={p.key}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="conv-kg" className="block text-[11px] font-semibold mb-1">Target Hara Murni (kg)</label>
-                  <input
-                    id="conv-kg"
-                    type="text"
-                    inputMode="decimal"
-                    value={convTargetKg}
-                    onChange={(e) => setConvTargetKg(sanitizeDecimalDraft(e.target.value))}
-                    placeholder="Contoh: 50 atau 12,5"
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="conv-prod" className="block text-[11px] font-semibold mb-1">Produk di Kios</label>
-                  <select
-                    id="conv-prod"
-                    value={convProduct}
-                    onChange={(e) => setConvProduct(e.target.value as KioskFertilizerKey)}
-                    className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-                  >
-                    {KIOSK_PRODUCTS.map((p) => (
-                      <option key={p.key} value={p.key}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
+
+                <div className="lg:col-span-5">
+                  {convResult.requiredKg === 0 && (Number.isFinite(parsedConvTargetKg) ? parsedConvTargetKg : 0) > 0 ? (
+                    <div className="min-h-[38px] px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                      Produk <strong>{convResult.productLabel}</strong> tidak mengandung unsur hara <strong>{convNutrient}</strong> (0%).
+                    </div>
+                  ) : (
+                    <div className="min-h-[38px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span>
+                        Kebutuhan <strong>{convResult.productLabel.split('(')[0].trim()}</strong>:
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-[#1B4332] dark:text-emerald-300">
+                        {convResult.requiredKg} kg ({convResult.requiredSacks} sak {convResult.bagWeightKg} kg) · {formatIdr(convResult.estimatedCostIdr)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
-              {convResult.requiredKg === 0 && (Number.isFinite(parsedConvTargetKg) ? parsedConvTargetKg : 0) > 0 ? (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
-                  Produk <strong>{convResult.productLabel}</strong> tidak mengandung unsur hara <strong>{convNutrient}</strong> (0%). Pilih produk pupuk lain yang sesuai.
-                </div>
-              ) : (
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span>
-                    Kebutuhan <strong>{convResult.productLabel}</strong>:
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-[#1B4332] dark:text-emerald-300">
-                    {convResult.requiredKg} kg ({convResult.requiredSacks} sak {convResult.bagWeightKg} kg) · {formatIdr(convResult.estimatedCostIdr)}
-                  </span>
-                </div>
-              )}
             </div>
           )}
         </section>
@@ -810,8 +815,8 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                 <p role="alert" className="text-xs text-red-600 dark:text-red-400">{pricesError}</p>
               )}
 
-              {/* Compact Inline List / 2-Column Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {/* Compact Multi-Column Grid across Tablet & Laptop */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
                 {displayedKioskProducts.map((p) => {
                   const bagKg = p.bagWeightKg ?? 50;
                   return (
@@ -825,8 +830,8 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                         title={p.label}
                       >
                         {p.label.split('(')[0].trim()}
-                        <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                          {' '}({bagKg} kg/sak)
+                        <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          {bagKg} kg/sak
                         </span>
                       </label>
                       <input
@@ -843,7 +848,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                           }
                         }}
                         placeholder="0"
-                        className="w-28 min-h-[32px] px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums text-right"
+                        className="w-24 min-h-[32px] px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums text-right shrink-0"
                       />
                     </div>
                   );

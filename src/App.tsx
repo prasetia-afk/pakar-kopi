@@ -9,16 +9,20 @@ import {
   FlaskConical,
   Home,
   LineChart,
+  Lock,
   LogOut,
   Moon,
   Plus,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Upload,
   WifiOff,
 } from 'lucide-react';
+import { AppLockScreen } from './components/AppLockScreen';
 import { PWAInstallModalButton } from './components/PWAInstallModal';
+import { SecuritySettingsModal } from './components/SecuritySettingsModal';
 import {
   DEMO_ANNOUNCEMENTS,
   DEMO_BLOCKS,
@@ -32,6 +36,12 @@ import {
   DEMO_USERS,
   DEMO_USER_UID,
 } from './data/demoSeedData';
+import {
+  clearAppLockConfig,
+  readAppLockConfig,
+  saveAppLockConfig,
+  type AppLockConfig,
+} from './domain/appLockEngine';
 import { canAccessResearcherMode, canManageMemberRole } from './domain/researcherAccess';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
@@ -40,6 +50,7 @@ import {
   deleteCloudAnnouncement,
   deleteCloudSubDoc,
   ensureCloudUserProfile,
+  fetchFreshCloudUserProfileFromServer,
   flushOfflineOutbox,
   loadCloudBlockDetails,
   loadCloudCoopBundle,
@@ -50,6 +61,14 @@ import {
   saveCloudSubDoc,
   updateOwnUserProfile,
 } from './lib/coffeeStore';
+import {
+  canFlushOutboxForMember,
+  isOfflineOrNetworkError,
+  readCachedCloudWorkspace,
+  saveCachedCloudWorkspace,
+  updateCachedUserProfileStatus,
+  type CachedCloudWorkspace,
+} from './lib/offlineWorkspaceCache';
 import { auth, googleProvider } from './lib/firebase';
 import type {
   CashbookEntry,
@@ -87,6 +106,19 @@ const ResearcherDashboardView = lazy(() =>
 
 const THEME_KEY = 'bpk_theme_v1';
 const DEMO_STORAGE_KEY = 'bpk_demo_state_v1';
+
+function detectInstalledPwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
 
 interface DemoSnapshot {
   persona: 'farmer_binaan';
@@ -227,15 +259,73 @@ export default function App() {
 
   // UI & Utility state
   const [outbox, setOutbox] = useState<OfflineOutboxItem[]>(() => readOfflineOutbox());
+  const [isOfflineSession, setIsOfflineSession] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [blockModalMode, setBlockModalMode] = useState<'create' | 'edit' | null>(null);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [openQuickHarvestSignal, setOpenQuickHarvestSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [logoImgError, setLogoImgError] = useState(false);
+  const [isInstalledPwa] = useState<boolean>(() => detectInstalledPwa());
+  const [pwaSplashComplete, setPwaSplashComplete] = useState<boolean>(() => !detectInstalledPwa());
   const isDemoModeRef = useRef(false);
   isDemoModeRef.current = isDemoMode;
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const syncInFlightRef = useRef(false);
+
+  const lockOwnerUid = userProfile?.uid || (isDemoMode ? DEMO_USER_UID : '');
+  const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(null);
+  const [isAppUnlocked, setIsAppUnlocked] = useState(false);
+
+  useEffect(() => {
+    if (!lockOwnerUid) {
+      setAppLockConfig(null);
+      setIsAppUnlocked(true);
+      return;
+    }
+    const cfg = readAppLockConfig(lockOwnerUid);
+    setAppLockConfig(cfg);
+    setIsAppUnlocked(!cfg?.enabled);
+  }, [lockOwnerUid]);
+
+  useEffect(() => {
+    if (!appLockConfig?.enabled || !appLockConfig.lockOnBackground) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        setIsAppUnlocked(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [appLockConfig?.enabled, appLockConfig?.lockOnBackground]);
+
+  const handleSaveAppLockConfig = useCallback(
+    (next: AppLockConfig | null) => {
+      if (!lockOwnerUid) return;
+      if (!next) {
+        clearAppLockConfig(lockOwnerUid);
+        setAppLockConfig(null);
+        setIsAppUnlocked(true);
+        return;
+      }
+      saveAppLockConfig(lockOwnerUid, next);
+      setAppLockConfig(next);
+    },
+    [lockOwnerUid]
+  );
+
+  useEffect(() => {
+    const bootSplash = document.getElementById('pwa-boot-splash');
+    if (bootSplash) {
+      bootSplash.hidden = true;
+      bootSplash.classList.add('hidden');
+      bootSplash.classList.remove('flex');
+    }
+    if (!isInstalledPwa) return;
+    const timer = window.setTimeout(() => setPwaSplashComplete(true), 700);
+    return () => window.clearTimeout(timer);
+  }, [isInstalledPwa]);
 
   const showNotice = useCallback((msg: string) => {
     setErrorNotice(null);
@@ -337,6 +427,74 @@ export default function App() {
     setAuthError(null);
   }, []);
 
+  const applyOfflineCachedWorkspace = useCallback((cached: CachedCloudWorkspace) => {
+    const defaultPersona =
+      cached.userProfile.role === 'researcher_admin' ? 'researcher_admin' : 'farmer_binaan';
+    setUserProfile(cached.userProfile);
+    setActivePersona(defaultPersona);
+    setDetailMode(cached.userProfile.detailMode || 'sederhana');
+    setActiveTab(defaultPersona === 'researcher_admin' ? 'peneliti' : 'beranda');
+    setCoopSettings(cached.coopSettings || DEMO_COOP_SETTINGS);
+    setAnnouncements(cached.announcements || []);
+    setDues(cached.dues || []);
+    setMembers(
+      cached.userProfile.role === 'researcher_admin' ? cached.members || [cached.userProfile] : [cached.userProfile]
+    );
+    setBlocks(cached.blocks || []);
+    setFertilizationsByBlock(cached.fertilizationsByBlock || {});
+    setHarvestsByBlock(cached.harvestsByBlock || {});
+    setCashbookByBlock(cached.cashbookByBlock || {});
+    setFieldLogsByBlock(cached.fieldLogsByBlock || {});
+    setHotspotsByBlock(cached.hotspotsByBlock || {});
+    setActiveBlockId((prev) =>
+      prev && cached.blocks.some((b) => b.id === prev)
+        ? prev
+        : cached.activeBlockId || cached.blocks[0]?.id || ''
+    );
+    setWorkspaceError(null);
+    setIsOfflineSession(true);
+  }, []);
+
+  // Persist cloud workspace locally for zero-signal field reopen
+  useEffect(() => {
+    if (isDemoMode || !userProfile || userProfile.approvalStatus !== 'approved') return;
+    const nowIso = new Date().toISOString();
+    saveCachedCloudWorkspace({
+      uid: userProfile.uid,
+      userProfile,
+      coopSettings,
+      announcements,
+      dues,
+      members,
+      blocks,
+      activeBlockId,
+      fertilizationsByBlock,
+      harvestsByBlock,
+      cashbookByBlock,
+      fieldLogsByBlock,
+      hotspotsByBlock,
+      cachedAtIso: nowIso,
+      lastServerVerifiedAtIso: isOfflineSession
+        ? readCachedCloudWorkspace(userProfile.uid)?.lastServerVerifiedAtIso || nowIso
+        : nowIso,
+    });
+  }, [
+    isDemoMode,
+    isOfflineSession,
+    userProfile,
+    coopSettings,
+    announcements,
+    dues,
+    members,
+    blocks,
+    activeBlockId,
+    fertilizationsByBlock,
+    harvestsByBlock,
+    cashbookByBlock,
+    fieldLogsByBlock,
+    hotspotsByBlock,
+  ]);
+
   // Load cloud workspace for an approved Firebase user
   const hydrateCloudWorkspace = useCallback(async (profile: UserProfile) => {
     const isAdmin = profile.role === 'researcher_admin';
@@ -344,8 +502,16 @@ export default function App() {
     setCoopSettings(bundle.settings);
     setAnnouncements(bundle.announcements);
     setDues(bundle.dues);
-    setMembers(isAdmin ? bundle.members : [profile]);
+    const nextMembers = isAdmin ? bundle.members : [profile];
+    setMembers(nextMembers);
     setBlocks(bundle.blocks);
+
+    let fertMap: Record<string, FertilizationLog[]> = {};
+    let harvMap: Record<string, HarvestLog[]> = {};
+    let cashMap: Record<string, CashbookEntry[]> = {};
+    let flogMap: Record<string, FieldLog[]> = {};
+    let hsMap: Record<string, HotspotTree[]> = {};
+    let resolvedActiveId = '';
 
     if (bundle.blocks.length > 0) {
       const targetBlocks = isAdmin ? bundle.blocks : [bundle.blocks[0]];
@@ -355,11 +521,6 @@ export default function App() {
           details: await loadCloudBlockDetails(b.id),
         }))
       );
-      const fertMap: Record<string, FertilizationLog[]> = {};
-      const harvMap: Record<string, HarvestLog[]> = {};
-      const cashMap: Record<string, CashbookEntry[]> = {};
-      const flogMap: Record<string, FieldLog[]> = {};
-      const hsMap: Record<string, HotspotTree[]> = {};
       for (const entry of detailEntries) {
         fertMap[entry.blockId] = entry.details.fertilizations;
         harvMap[entry.blockId] = entry.details.harvests;
@@ -372,10 +533,31 @@ export default function App() {
       setCashbookByBlock(cashMap);
       setFieldLogsByBlock(flogMap);
       setHotspotsByBlock(hsMap);
-      setActiveBlockId((prev) =>
-        prev && bundle.blocks.some((b) => b.id === prev) ? prev : bundle.blocks[0].id
-      );
+      setActiveBlockId((prev) => {
+        resolvedActiveId = prev && bundle.blocks.some((b) => b.id === prev) ? prev : bundle.blocks[0].id;
+        return resolvedActiveId;
+      });
     }
+
+    const nowIso = new Date().toISOString();
+    saveCachedCloudWorkspace({
+      uid: profile.uid,
+      userProfile: profile,
+      coopSettings: bundle.settings,
+      announcements: bundle.announcements,
+      dues: bundle.dues,
+      members: nextMembers,
+      blocks: bundle.blocks,
+      activeBlockId: resolvedActiveId || bundle.blocks[0]?.id || '',
+      fertilizationsByBlock: fertMap,
+      harvestsByBlock: harvMap,
+      cashbookByBlock: cashMap,
+      fieldLogsByBlock: flogMap,
+      hotspotsByBlock: hsMap,
+      cachedAtIso: nowIso,
+      lastServerVerifiedAtIso: nowIso,
+    });
+    setIsOfflineSession(false);
   }, []);
 
   // Load details when switching active block in cloud mode
@@ -393,7 +575,7 @@ export default function App() {
         setHotspotsByBlock((prev) => ({ ...prev, [activeBlockId]: details.hotspots }));
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!cancelled && !isOfflineOrNetworkError(err)) {
           showErrorNotice(formatUiError(err, 'Gagal memuat detail blok kebun.'));
         }
       });
@@ -411,24 +593,47 @@ export default function App() {
         setUserProfile(null);
         return;
       }
-      const profile = await ensureCloudUserProfile(firebaseUser, pendingRegRef.current);
+
+      const cached = readCachedCloudWorkspace(firebaseUser.uid);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && cached) {
+        applyOfflineCachedWorkspace(cached);
+        return;
+      }
+
+      let profile: UserProfile;
+      try {
+        profile = await ensureCloudUserProfile(firebaseUser, pendingRegRef.current);
+      } catch (err) {
+        if (isOfflineOrNetworkError(err) && cached) {
+          applyOfflineCachedWorkspace(cached);
+          return;
+        }
+        throw err;
+      }
+
       setUserProfile(profile);
+      updateCachedUserProfileStatus(profile.uid, profile);
       const defaultPersona = profile.role === 'researcher_admin' ? 'researcher_admin' : 'farmer_binaan';
       setActivePersona(defaultPersona);
       setDetailMode(profile.detailMode || 'sederhana');
       setActiveTab(defaultPersona === 'researcher_admin' ? 'peneliti' : 'beranda');
+
       if (profile.approvalStatus === 'approved') {
         try {
           setWorkspaceError(null);
           await hydrateCloudWorkspace(profile);
         } catch (wsErr) {
+          if (isOfflineOrNetworkError(wsErr) && cached) {
+            applyOfflineCachedWorkspace({ ...cached, userProfile: profile });
+            return;
+          }
           setWorkspaceError(
             formatUiError(wsErr, 'Gagal memuat data kebun dari cloud. Periksa koneksi internet Anda.')
           );
         }
       }
     },
-    [hydrateCloudWorkspace]
+    [applyOfflineCachedWorkspace, hydrateCloudWorkspace]
   );
 
   // Initial URL check (?autostart=1) & Firebase Auth subscription
@@ -463,27 +668,96 @@ export default function App() {
     return () => unsub();
   }, [enterDemoMode, loadAuthenticatedSession]);
 
-  // Auto-flush offline outbox when connection restores
+  // Status-gated auto-flush offline outbox when connection restores
   const handleFlushOutbox = useCallback(async () => {
-    if (isDemoMode) return;
+    if (isDemoMode || !userProfile || syncInFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    syncInFlightRef.current = true;
     try {
-      const res = await flushOfflineOutbox();
-      setOutbox(res.remaining);
-      if (res.flushed > 0) {
-        showNotice(`${res.flushed} catatan kebun offline berhasil disinkronkan ke cloud.`);
-      } else if (res.remaining.length > 0 && navigator.onLine) {
-        showErrorNotice(`${res.remaining.length} catatan antrean belum tersinkronisasi; coba lagi beberapa saat.`);
+      let verifiedProfile = userProfile;
+      try {
+        const fresh = await fetchFreshCloudUserProfileFromServer(userProfile.uid);
+        if (fresh) {
+          verifiedProfile = fresh;
+          updateCachedUserProfileStatus(fresh.uid, fresh);
+          if (
+            fresh.approvalStatus !== userProfile.approvalStatus ||
+            fresh.rejectionReason !== userProfile.rejectionReason ||
+            fresh.role !== userProfile.role
+          ) {
+            setUserProfile(fresh);
+          }
+        }
+      } catch (statusErr) {
+        if (isOfflineOrNetworkError(statusErr)) {
+          return;
+        }
+      }
+
+      const gate = canFlushOutboxForMember({
+        isOnline: true,
+        isDemoMode: false,
+        approvalStatus: verifiedProfile.approvalStatus,
+      });
+
+      if (!gate.allowed) {
+        if (gate.reason === 'suspended') {
+          showErrorNotice(
+            outbox.length > 0
+              ? `Akun Anda dibekukan oleh pengurus. ${outbox.length} catatan offline ditahan hingga iuran/status diaktifkan kembali.`
+              : 'Akun Anda dibekukan oleh pengurus koperasi.'
+          );
+        }
+        return;
+      }
+
+      if (outbox.length > 0) {
+        const res = await flushOfflineOutbox();
+        setOutbox(res.remaining);
+        if (res.permissionDenied) {
+          const freshAfterDeny = await fetchFreshCloudUserProfileFromServer(verifiedProfile.uid).catch(() => null);
+          if (freshAfterDeny) {
+            setUserProfile(freshAfterDeny);
+            updateCachedUserProfileStatus(freshAfterDeny.uid, freshAfterDeny);
+          }
+          showErrorNotice(
+            'Sinkronisasi dihentikan oleh aturan keamanan cloud. Periksa status keanggotaan Anda.'
+          );
+          return;
+        }
+        if (res.flushed > 0) {
+          await hydrateCloudWorkspace(verifiedProfile);
+          showNotice(`${res.flushed} catatan offline berhasil disinkronkan ke cloud.`);
+        } else if (res.remaining.length > 0) {
+          showErrorNotice(`${res.remaining.length} catatan antrean belum tersinkronisasi; coba lagi beberapa saat.`);
+        }
+      } else if (isOfflineSession) {
+        await hydrateCloudWorkspace(verifiedProfile);
+        showNotice('Koneksi kembali aktif — data koperasi & kebun diperbarui dari cloud.');
       }
     } catch (err) {
-      showErrorNotice(formatUiError(err, 'Gagal menyinkronkan antrean offline.'));
+      if (!isOfflineOrNetworkError(err)) {
+        showErrorNotice(formatUiError(err, 'Gagal menyinkronkan antrean offline.'));
+      }
+    } finally {
+      syncInFlightRef.current = false;
     }
-  }, [isDemoMode, showErrorNotice, showNotice]);
+  }, [
+    hydrateCloudWorkspace,
+    isDemoMode,
+    isOfflineSession,
+    outbox.length,
+    showErrorNotice,
+    showNotice,
+    userProfile,
+  ]);
 
   useEffect(() => {
-    if (isOnline && !isDemoMode && outbox.length > 0 && userProfile?.approvalStatus === 'approved') {
+    if (isOnline && !isDemoMode && userProfile && (outbox.length > 0 || isOfflineSession)) {
       void handleFlushOutbox();
     }
-  }, [isOnline, isDemoMode, outbox.length, userProfile?.approvalStatus, handleFlushOutbox]);
+  }, [isOnline, isDemoMode, outbox.length, isOfflineSession, userProfile?.uid, handleFlushOutbox]);
 
   // Auth handlers
   const mapFirebaseAuthError = (err: unknown): string => {
@@ -804,12 +1078,27 @@ export default function App() {
   };
 
   // Cooperative Admin mutations
-  const handleApproveMember = async (uid: string, status: UserProfile['approvalStatus']) => {
+  const handleApproveMember = async (
+    uid: string,
+    status: UserProfile['approvalStatus'],
+    rejectionReason?: string
+  ) => {
     try {
       if (!isDemoMode) {
-        await adminUpdateMemberStatus(uid, status);
+        await adminUpdateMemberStatus(uid, status, rejectionReason);
+        setOutbox(readOfflineOutbox());
       }
-      setMembers((prev) => prev.map((m) => (m.uid === uid ? { ...m, approvalStatus: status } : m)));
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.uid === uid
+            ? {
+                ...m,
+                approvalStatus: status,
+                ...(rejectionReason !== undefined ? { rejectionReason } : {}),
+              }
+            : m
+        )
+      );
       const statusText =
         status === 'approved' ? 'Aktif' : status === 'suspended' ? 'Dibekukan' : status === 'rejected' ? 'Ditolak' : 'Menunggu';
       showNotice(`Status anggota diperbarui menjadi ${statusText}.`);
@@ -875,6 +1164,7 @@ export default function App() {
     try {
       if (!isDemoMode && userProfile) {
         await saveCloudDue(updated, userProfile.uid);
+        setOutbox(readOfflineOutbox());
       }
       setDues((prev) => {
         const has = prev.some((d) => d.memberUid === memberUid && d.year === year && d.month === month);
@@ -983,27 +1273,37 @@ export default function App() {
         showErrorNotice('Struktur blok kebun dalam file cadangan tidak valid.');
         return;
       }
+      const wasCloudMode = !isDemoMode;
+      if (wasCloudMode) {
+        isDemoModeRef.current = true;
+        setIsDemoMode(true);
+        setIsOfflineSession(false);
+        setActivePersona('farmer_binaan');
+        if (activeTab === 'peneliti') {
+          setActiveTab('beranda');
+        }
+      }
       setBlocks(validBlocks);
       setActiveBlockId(validBlocks[0].id);
-      if (parsed.fertilizationsByBlock && typeof parsed.fertilizationsByBlock === 'object') {
-        setFertilizationsByBlock(parsed.fertilizationsByBlock);
-      }
-      if (parsed.harvestsByBlock && typeof parsed.harvestsByBlock === 'object') {
-        setHarvestsByBlock(parsed.harvestsByBlock);
-      }
-      if (parsed.cashbookByBlock && typeof parsed.cashbookByBlock === 'object') {
-        setCashbookByBlock(parsed.cashbookByBlock);
-      }
-      if (parsed.fieldLogsByBlock && typeof parsed.fieldLogsByBlock === 'object') {
-        setFieldLogsByBlock(parsed.fieldLogsByBlock);
-      }
-      if (parsed.hotspotsByBlock && typeof parsed.hotspotsByBlock === 'object') {
-        setHotspotsByBlock(parsed.hotspotsByBlock);
-      }
+      setFertilizationsByBlock(
+        parsed.fertilizationsByBlock && typeof parsed.fertilizationsByBlock === 'object' ? parsed.fertilizationsByBlock : {}
+      );
+      setHarvestsByBlock(
+        parsed.harvestsByBlock && typeof parsed.harvestsByBlock === 'object' ? parsed.harvestsByBlock : {}
+      );
+      setCashbookByBlock(
+        parsed.cashbookByBlock && typeof parsed.cashbookByBlock === 'object' ? parsed.cashbookByBlock : {}
+      );
+      setFieldLogsByBlock(
+        parsed.fieldLogsByBlock && typeof parsed.fieldLogsByBlock === 'object' ? parsed.fieldLogsByBlock : {}
+      );
+      setHotspotsByBlock(
+        parsed.hotspotsByBlock && typeof parsed.hotspotsByBlock === 'object' ? parsed.hotspotsByBlock : {}
+      );
       showNotice(
-        isDemoMode
-          ? `Cadangan ${validBlocks.length} blok kebun berhasil dipulihkan.`
-          : `Cadangan ${validBlocks.length} blok kebun dimuat ke sesi pratinjau lokal.`
+        wasCloudMode
+          ? `Cadangan ${validBlocks.length} blok kebun dibuka di Mode Pratinjau lokal (data cloud Anda tetap aman).`
+          : `Cadangan ${validBlocks.length} blok kebun berhasil dipulihkan.`
       );
     } catch {
       showErrorNotice('File cadangan JSON tidak valid atau rusak.');
@@ -1013,25 +1313,65 @@ export default function App() {
     }
   };
 
-  // Loading gate
-  if (!authReady) {
+  // Loading gate (show app logo only when opened as an installed PWA)
+  if (!authReady || !pwaSplashComplete) {
+    if (isInstalledPwa) {
+      return (
+        <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] flex items-center justify-center p-6">
+          <div className="text-center space-y-4">
+            <div className="w-44 h-44 sm:w-48 sm:h-48 mx-auto flex items-center justify-center overflow-hidden bg-transparent border-0 shadow-none rounded-none dark:rounded-3xl dark:border dark:border-slate-700 dark:bg-[#F4EDE3] dark:shadow-sm">
+              <img
+                src="/assets/logo-kopi-light.png"
+                alt="Logo Buku Pakar Kopi"
+                className="w-full h-full object-contain dark:hidden"
+              />
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_51f58b50a311c037_8bd1541f.jpeg"
+                alt="Logo Buku Pakar Kopi"
+                className="hidden dark:block w-full h-full object-cover"
+              />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                Menyiapkan Buku Pakar Kopi...
+              </p>
+              <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                Created and developed by Pebri Adrianto Prasetia
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] flex items-center justify-center p-6">
         <div className="text-center space-y-3">
-          <div className="w-28 h-28 sm:w-32 sm:h-32 mx-auto rounded-2xl border border-[#E6DDD0] dark:border-slate-700 bg-[#F7F1E7] overflow-hidden flex items-center justify-center shadow-sm">
-            <img
-              src="/assets/aistudio/Gemini_Generated_Image_51f58b50a311c037_8bd1541f.jpeg"
-              alt="Buku Pakar Kopi"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          <RefreshCw className="w-6 h-6 mx-auto text-[#1B4332] dark:text-emerald-400 animate-spin" aria-hidden="true" />
           <p className="text-xs text-slate-500 dark:text-slate-400">Menyiapkan data kebun &amp; sesi pengguna...</p>
         </div>
       </div>
     );
   }
 
-  // Gate 1: Google Auth / Pending Approval
+  // App Lock Gate (4-Digit PIN / Face ID / Fingerprint)
+  if (userProfile && appLockConfig?.enabled && !isAppUnlocked) {
+    return (
+      <AppLockScreen
+        config={appLockConfig}
+        userDisplayName={userProfile.fullName || userProfile.displayName}
+        userEmail={isDemoMode ? 'Mode Pratinjau' : userProfile.email}
+        onUpdateConfig={(nextCfg) => handleSaveAppLockConfig(nextCfg)}
+        onUnlock={() => setIsAppUnlocked(true)}
+        onForgotPinSignOut={async () => {
+          handleSaveAppLockConfig(null);
+          await handleSignOut();
+        }}
+      />
+    );
+  }
+
+  // Gate 1: Google Auth / Pending Approval / Suspended
   if (!userProfile || userProfile.approvalStatus !== 'approved') {
     return (
       <AuthGateView
@@ -1040,6 +1380,8 @@ export default function App() {
         authLoading={authLoading}
         authError={authError}
         pendingProfile={userProfile}
+        heldOutboxCount={outbox.length}
+        isOnline={isOnline}
         onGoogleLogin={handleGoogleLogin}
         onRefreshApproval={handleRefreshApproval}
         onSignOut={handleSignOut}
@@ -1131,7 +1473,7 @@ export default function App() {
   const activeHotspots = activeBlock ? hotspotsByBlock[activeBlock.id] || [] : [];
 
   return (
-    <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-28 md:pb-10 transition-colors">
+    <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-28 lg:pb-10 transition-colors">
       {/* Top Bar: 3-Zone Header Contract */}
       <header className="sticky top-0 z-30 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs no-print">
         <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-3">
@@ -1166,7 +1508,7 @@ export default function App() {
                   id="active-block-select"
                   value={activeBlock.id}
                   onChange={(e) => setActiveBlockId(e.target.value)}
-                  className="hidden xl:block max-w-[155px] min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold truncate"
+                  className="hidden sm:block max-w-[165px] min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold truncate"
                 >
                   {blocks.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -1179,7 +1521,7 @@ export default function App() {
           </div>
 
           {/* Zone 2: Primary Desktop Navigation */}
-          <nav aria-label="Navigasi Utama" className="hidden md:flex items-center gap-1">
+          <nav aria-label="Navigasi Utama" className="hidden lg:flex items-center gap-1 shrink-0">
             {navTabs.map((tab) => (
               <button
                 key={tab.id}
@@ -1365,6 +1707,37 @@ export default function App() {
 
                   <button
                     type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setSecurityModalOpen(true);
+                    }}
+                    className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+                      <span>Keamanan (PIN / Biometrik)</span>
+                    </span>
+                    <span className="font-bold text-[11px] text-[#1B4332] dark:text-emerald-300">
+                      {appLockConfig?.enabled ? 'Aktif' : 'Atur'}
+                    </span>
+                  </button>
+
+                  {appLockConfig?.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setIsAppUnlocked(false);
+                      }}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Kunci Aplikasi Sekarang</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
                     onClick={() => void handleSignOut()}
                     className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-2 font-semibold border-t border-slate-100 dark:border-slate-800 pt-2"
                   >
@@ -1380,15 +1753,17 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="max-w-7xl mx-auto px-3 sm:px-5 py-3.5 sm:py-4 space-y-4">
-        {(!isOnline || outbox.length > 0) && !isDemoMode && (
+        {(!isOnline || outbox.length > 0 || isOfflineSession) && !isDemoMode && (
           <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 no-print">
             <span className="flex items-center gap-2">
               <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
               {!isOnline
-                ? 'Mode Offline Lapangan aktif — semua catatan disimpan aman di perangkat dan akan tersinkronisasi saat sinyal kembali.'
-                : `${outbox.length} catatan tersimpan di antrean offline menunggu sinkronisasi cloud.`}
+                ? 'Mode Offline Lapangan aktif — semua modul agronomi & pencatatan tetap berjalan penuh dan otomatis tersinkron saat sinyal kembali.'
+                : outbox.length > 0
+                  ? `${outbox.length} catatan tersimpan di antrean offline menunggu sinkronisasi cloud.`
+                  : 'Menampilkan salinan data offline terakhir — siap disinkronkan dengan cloud.'}
             </span>
-            {isOnline && outbox.length > 0 && (
+            {isOnline && (outbox.length > 0 || isOfflineSession) && (
               <button
                 type="button"
                 onClick={() => void handleFlushOutbox()}
@@ -1551,10 +1926,15 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Mobile Bottom Tab Bar (Thumb Zone) */}
+      <footer className="max-w-7xl mx-auto px-3 sm:px-5 pt-2 pb-4 text-center space-y-0.5 text-[11px] text-slate-400 dark:text-slate-500 no-print">
+        <p>Buku Pakar Kopi · Agronomi Presisi Puslitkoka &amp; Manajemen Koperasi Kopi</p>
+        <p className="font-medium">Created and developed by Pebri Adrianto Prasetia</p>
+      </footer>
+
+      {/* Mobile & Tablet Bottom Tab Bar (Thumb Zone) */}
       <nav
         aria-label="Navigasi Seluler"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs grid auto-cols-fr grid-flow-col no-print"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs grid auto-cols-fr grid-flow-col no-print"
       >
         {navTabs.map((tab) => (
           <button
@@ -1595,6 +1975,18 @@ export default function App() {
             />
           </div>
         </div>
+      )}
+      {/* Security Settings Modal */}
+      {securityModalOpen && userProfile && (
+        <SecuritySettingsModal
+          uid={lockOwnerUid}
+          userEmail={isDemoMode ? 'Mode Pratinjau' : userProfile.email}
+          displayName={userProfile.fullName || userProfile.displayName}
+          config={appLockConfig}
+          onSaveConfig={handleSaveAppLockConfig}
+          onLockNow={() => setIsAppUnlocked(false)}
+          onClose={() => setSecurityModalOpen(false)}
+        />
       )}
     </div>
   );

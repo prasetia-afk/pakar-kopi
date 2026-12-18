@@ -559,5 +559,49 @@ test('researcher access whitelist enforces Google verified admin / Firestore adm
   );
 });
 
+import {
+  DELETE_FIELD_SENTINEL,
+  buildBlockWritePayload,
+  resolveOutboxPayload,
+} from '../lib/firestoreSanitize';
 
+test('buildBlockWritePayload and resolveOutboxPayload preserve integer types and clear removed BMKG fields offline', () => {
+  const deleteMarker = { __del: true };
+  const outboxPatch = buildBlockWritePayload(
+    {
+      ownerUid: 'u1',
+      blockName: 'Blok Arul Badak',
+      treeCount: 1600.4,
+      plantYear: 2019.6,
+      bmkgAdm4Code: undefined,
+      bmkgAdm4Label: '',
+    },
+    { isNew: false, forOutbox: true }
+  );
+
+  assert.equal('ownerUid' in outboxPatch, false);
+  assert.equal(outboxPatch.treeCount, 1600);
+  assert.equal(outboxPatch.plantYear, 2020);
+  assert.equal(outboxPatch.bmkgAdm4Code, DELETE_FIELD_SENTINEL);
+  assert.equal(outboxPatch.bmkgAdm4Label, DELETE_FIELD_SENTINEL);
+
+  const flushedUpdate = resolveOutboxPayload(outboxPatch, 'update', deleteMarker);
+  assert.deepEqual(flushedUpdate.bmkgAdm4Code, deleteMarker);
+  assert.deepEqual(flushedUpdate.bmkgAdm4Label, deleteMarker);
+
+  const newSet = resolveOutboxPayload(
+    {
+      ownerUid: 'u1',
+      treeCount: 1200.2,
+      bmkgAdm4Code: '',
+      bmkgAdm4Label: '',
+    },
+    'set',
+    deleteMarker
+  );
+  assert.equal(newSet.ownerUid, 'u1');
+  assert.equal(newSet.treeCount, 1200);
+  assert.equal('bmkgAdm4Code' in newSet, false);
+  assert.equal('bmkgAdm4Label' in newSet, false);
+});
 

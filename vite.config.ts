@@ -19,6 +19,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'assets/logo-kopi-light.png',
         ],
         manifest: {
           id: '/',
@@ -27,7 +28,7 @@ export default defineConfig(() => {
           description:
             'Sistem Pendukung Keputusan & Manajemen Kebun Kopi (Arabika, Robusta, Liberika) berbasis agronomi Puslitkoka, Dokter Kopi v1.9, konversi Green Bean 12,5% KA SNI, dan buku kas terstruktur.',
           theme_color: '#1B4332',
-          background_color: '#F4EDE3',
+          background_color: '#FAFAF7',
           display: 'standalone',
           lang: 'id',
           start_url: '/',
@@ -57,7 +58,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

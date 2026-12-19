@@ -50,7 +50,7 @@ export async function prepareSymptomImageForUpload(file: File): Promise<Prepared
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await loadImageFromUrl(objectUrl);
-    const maxEdge = 1280;
+    const maxEdge = 1024;
     const srcW = Math.max(1, img.naturalWidth || img.width || 800);
     const srcH = Math.max(1, img.naturalHeight || img.height || 600);
     const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
@@ -64,12 +64,15 @@ export async function prepareSymptomImageForUpload(file: File): Promise<Prepared
     if (!ctx) {
       throw new Error('Kanvas gambar tidak tersedia.');
     }
+    // Paint white background so transparent PNG/WebP images don't render black when exported as JPEG
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    // Export normalized JPEG; retry at lower quality if still > 2.8MB base64 (~2MB binary)
-    let dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-    if (dataUrl.length > 2_800_000) {
-      dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    // Export normalized JPEG; retry at lower quality if still > 2MB base64 (~1.5MB binary)
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    if (dataUrl.length > 2_000_000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.62);
     }
     const { base64 } = stripDataUrlPrefix(dataUrl);
     return {

@@ -11,6 +11,7 @@ import {
   Expand,
   Grid3X3,
   Leaf,
+  Loader2,
   Lock,
   Pencil,
   Plus,
@@ -111,6 +112,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   // Photo AI Screening
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiPreviewUrl, setAiPreviewUrl] = useState<string | null>(null);
   const [aiResult, setAiResult] = useState<{
     suspectedCategory: string;
     targetId: string;
@@ -203,16 +205,37 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
     setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
+  const handleClearPhotoScreening = () => {
+    if (aiLoading) return;
+    setAiPreviewUrl(null);
+    setAiResult(null);
+    setAiError(null);
+  };
+
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.target;
     const file = inputEl.files?.[0];
-    if (!file) return;
+    if (!file || aiLoading) return;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      inputEl.value = '';
+      setAiError(
+        'Skrining foto AI memerlukan koneksi internet. Saat offline di kebun, gunakan checklist validasi gejala di bawah.',
+      );
+      return;
+    }
+
     setAiLoading(true);
     setAiError(null);
     setAiResult(null);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 32_000);
+
     try {
       const prepared = await prepareSymptomImageForUpload(file);
+      setAiPreviewUrl(prepared.previewDataUrl);
+
       const res = await safeFetchJson<{
         analysis?: {
           suspectedCategory: string;
@@ -226,6 +249,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
       }>('/api/coffee-doctor/analyze-photo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           imageBase64: prepared.base64,
           mimeType: prepared.mimeType,
@@ -238,8 +262,13 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
       }
       setAiResult(res.data.analysis);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Layanan foto AI tidak tersedia.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setAiError('Waktu analisis foto AI habis. Periksa sinyal internet lalu coba unggah ulang foto.');
+      } else {
+        setAiError(err instanceof Error ? err.message : 'Layanan foto AI tidak tersedia.');
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       inputEl.value = '';
       setAiLoading(false);
     }
@@ -702,28 +731,102 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 </div>
               </div>
 
-              <label className="min-h-[42px] w-full px-4 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-[#1B4332] flex items-center justify-center gap-2 text-xs font-semibold cursor-pointer">
-                <Camera className="w-4 h-4" aria-hidden="true" />
-                <span>{aiLoading ? 'Menganalisis foto gejala...' : 'Pilih / Ambil Foto Gejala Kopi'}</span>
+              <label
+                aria-disabled={aiLoading}
+                className={`min-h-[42px] w-full px-4 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center gap-2 text-xs font-semibold transition-colors ${
+                  aiLoading
+                    ? 'opacity-70 cursor-wait bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300'
+                    : 'hover:border-[#1B4332] dark:hover:border-emerald-500 cursor-pointer text-slate-800 dark:text-slate-100'
+                }`}
+              >
+                {aiLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>
+                  {aiLoading
+                    ? 'Menganalisis foto gejala...'
+                    : aiPreviewUrl
+                      ? 'Ganti Foto Gejala Kopi'
+                      : 'Pilih / Ambil Foto Gejala Kopi'}
+                </span>
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={aiLoading}
                   onChange={(e) => void handlePhotoUpload(e)}
                   className="sr-only"
                 />
               </label>
 
-              {aiError && <p className="text-xs text-amber-700 dark:text-amber-300">{aiError}</p>}
+              {aiPreviewUrl && (
+                <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
+                  <img
+                    src={aiPreviewUrl}
+                    alt="Pratinjau foto gejala yang diunggah"
+                    className="w-16 h-16 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700 bg-white"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {aiLoading ? 'Sedang memeriksa gejala daun/buah...' : 'Foto gejala siap diperiksa'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={aiLoading}
+                      onClick={handleClearPhotoScreening}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 disabled:opacity-50"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      Hapus Foto
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {aiError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>{aiError}</span>
+                </div>
+              )}
+
               {aiResult && (
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
-                  <p className="font-bold text-slate-900 dark:text-white">
-                    Dugaan Awal: {aiResult.suspectedName} (Keyakinan: {aiResult.confidenceLabel})
-                  </p>
-                  <ul className="list-disc pl-4 space-y-0.5 text-slate-600 dark:text-slate-300">
-                    {aiResult.visualObservations.map((v) => (
-                      <li key={v}>{v}</li>
-                    ))}
-                  </ul>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      Dugaan Awal: {aiResult.suspectedName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Keyakinan: {aiResult.confidenceLabel} · Tetap verifikasi lewat sensus lapangan
+                    </p>
+                  </div>
+
+                  {aiResult.visualObservations.length > 0 && (
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">Ciri Visual Terlihat:</p>
+                      <ul className="list-disc pl-4 space-y-0.5 text-slate-600 dark:text-slate-300">
+                        {aiResult.visualObservations.map((v, idx) => (
+                          <li key={`${idx}-${v}`}>{v}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {aiResult.immediateFieldSteps.length > 0 && (
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">Langkah Verifikasi Lapangan:</p>
+                      <ul className="list-disc pl-4 space-y-0.5 text-slate-600 dark:text-slate-300">
+                        {aiResult.immediateFieldSteps.map((step, idx) => (
+                          <li key={`${idx}-${step}`}>{step}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {(COFFEE_OPTS.some((o) => o.id === aiResult.targetId) ||
                     COFFEE_DEFICIENCIES.some((d) => d.id === aiResult.targetId)) && (
                     <button

@@ -611,6 +611,140 @@ export async function handleWeather(req: NodeApiRequest, res: NodeApiResponse): 
   sendJson(res, 200, summary);
 }
 
+export const COFFEE_PHOTO_TARGET_IDS = [
+  'pbko',
+  'karat_daun',
+  'cercospora',
+  'jamur_upas',
+  'nematoda',
+  'kutu_hijau',
+  'def_n',
+  'def_p',
+  'def_k',
+  'def_mg',
+  'def_b',
+  'def_zn',
+  'unknown',
+] as const;
+
+export type CoffeePhotoTargetId = (typeof COFFEE_PHOTO_TARGET_IDS)[number];
+
+export interface CoffeePhotoAnalysis {
+  suspectedCategory: 'opt' | 'deficiency' | 'healthy_or_unclear';
+  targetId: CoffeePhotoTargetId;
+  suspectedName: string;
+  confidenceLabel: 'Tinggi' | 'Sedang' | 'Rendah';
+  visualObservations: string[];
+  immediateFieldSteps: string[];
+}
+
+const PHOTO_TARGET_ID_SET = new Set<string>(COFFEE_PHOTO_TARGET_IDS);
+const DEFICIENCY_ID_SET = new Set<string>(['def_n', 'def_p', 'def_k', 'def_mg', 'def_b', 'def_zn']);
+const OPT_ID_SET = new Set<string>(['pbko', 'karat_daun', 'cercospora', 'jamur_upas', 'nematoda', 'kutu_hijau']);
+
+function stripMarkdownJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
+function normalizeStringArray(value: unknown, maxItems = 6): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length > 0)
+    .slice(0, maxItems);
+}
+
+export function parseCoffeePhotoAnalysis(rawText: string): CoffeePhotoAnalysis {
+  const cleaned = stripMarkdownJsonFence(rawText);
+  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Format JSON hasil analisis gambar tidak valid.');
+  }
+
+  const rawTarget = typeof parsed.targetId === 'string' ? parsed.targetId.trim().toLowerCase() : 'unknown';
+  const targetId: CoffeePhotoTargetId = PHOTO_TARGET_ID_SET.has(rawTarget)
+    ? (rawTarget as CoffeePhotoTargetId)
+    : 'unknown';
+
+  const rawCat = typeof parsed.suspectedCategory === 'string' ? parsed.suspectedCategory.trim() : '';
+  const suspectedCategory: CoffeePhotoAnalysis['suspectedCategory'] =
+    rawCat === 'opt' || rawCat === 'deficiency' || rawCat === 'healthy_or_unclear'
+      ? rawCat
+      : DEFICIENCY_ID_SET.has(targetId)
+        ? 'deficiency'
+        : OPT_ID_SET.has(targetId)
+          ? 'opt'
+          : 'healthy_or_unclear';
+
+  const rawConf = typeof parsed.confidenceLabel === 'string' ? parsed.confidenceLabel.trim() : '';
+  const confidenceLabel: CoffeePhotoAnalysis['confidenceLabel'] =
+    rawConf === 'Tinggi' || rawConf === 'Sedang' || rawConf === 'Rendah' ? rawConf : 'Rendah';
+
+  const suspectedName =
+    typeof parsed.suspectedName === 'string' && parsed.suspectedName.trim().length > 0
+      ? parsed.suspectedName.trim().slice(0, 120)
+      : 'Gejala Belum Teridentifikasi Jelas';
+
+  const visualObservations = normalizeStringArray(parsed.visualObservations);
+  const immediateFieldSteps = normalizeStringArray(parsed.immediateFieldSteps);
+
+  return {
+    suspectedCategory,
+    targetId,
+    suspectedName,
+    confidenceLabel,
+    visualObservations:
+      visualObservations.length > 0
+        ? visualObservations
+        : ['Foto sudah diterima, namun ciri gejala spesifik belum cukup jelas untuk dipastikan.'],
+    immediateFieldSteps:
+      immediateFieldSteps.length > 0
+        ? immediateFieldSteps
+        : ['Ambil ulang foto jarak dekat di bawah cahaya alami (fokus pada permukaan atas/bawah daun atau buah bergejala).'],
+  };
+}
+
+function classifyGeminiPhotoError(err: unknown): { status: number; message: string; retryable: boolean } {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('timeout') || lower.includes('timed out') || lower.includes('abort')) {
+    return {
+      status: 504,
+      message: 'Waktu analisis foto AI habis. Coba ulangi beberapa saat lagi atau gunakan foto berukuran lebih kecil.',
+      retryable: true,
+    };
+  }
+  if (lower.includes('429') || lower.includes('quota') || lower.includes('rate limit') || lower.includes('resource_exhausted')) {
+    return {
+      status: 429,
+      message: 'Kuota layanan skrining foto AI sedang penuh. Tunggu sebentar lalu coba lagi, atau lanjutkan via checklist lapangan.',
+      retryable: false,
+    };
+  }
+  if (lower.includes('api key') || lower.includes('api_key') || lower.includes('401') || lower.includes('403') || lower.includes('unauthenticated')) {
+    return {
+      status: 503,
+      message: 'Konfigurasi kunci layanan AI pada server tidak valid atau ditolak. Hubungi admin untuk memeriksa GEMINI_API_KEY di server.',
+      retryable: false,
+    };
+  }
+  if (lower.includes('503') || lower.includes('502') || lower.includes('504') || lower.includes('high demand') || lower.includes('overloaded') || lower.includes('unavailable')) {
+    return {
+      status: 503,
+      message: 'Layanan analisis foto AI sedang sibuk sementara. Silakan coba unggah ulang beberapa saat lagi.',
+      retryable: true,
+    };
+  }
+  return {
+    status: 500,
+    message: 'Gagal memproses analisis foto gejala. Coba ulangi dengan foto JPG/PNG yang lebih jelas.',
+    retryable: false,
+  };
+}
+
 export async function handleAnalyzeCoffeePhoto(req: NodeApiRequest, res: NodeApiResponse): Promise<void> {
   if (req.method && req.method !== 'POST') {
     sendJson(res, 405, { error: 'Gunakan metode POST.' });
@@ -634,82 +768,138 @@ export async function handleAnalyzeCoffeePhoto(req: NodeApiRequest, res: NodeApi
     return;
   }
 
-  const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
-  const mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
-  const notes = typeof body.notes === 'string' ? body.notes : '';
-  const species = typeof body.species === 'string' ? body.species : '';
+  let imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  let mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
+  if (imageBase64.startsWith('data:')) {
+    const commaIdx = imageBase64.indexOf(',');
+    if (commaIdx > 0) {
+      const header = imageBase64.slice(0, commaIdx);
+      const mimeMatch = /^data:([^;]+);base64/i.exec(header);
+      if (mimeMatch?.[1] && !mimeType) {
+        mimeType = mimeMatch[1];
+      }
+      imageBase64 = imageBase64.slice(commaIdx + 1).trim();
+    }
+  }
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 600) : '';
+  const species = typeof body.species === 'string' ? body.species.trim().slice(0, 80) : '';
 
-  if (!imageBase64 || imageBase64.length > 7_500_000) {
+  if (!imageBase64 || imageBase64.length < 64 || imageBase64.length > 7_500_000) {
     sendJson(res, 400, { error: 'File foto gejala tidak valid atau melebihi batas ukuran.' });
     return;
   }
 
   const normalizedMime = mimeType.toLowerCase().trim();
-  const safeMime =
-    normalizedMime === 'image/jpg'
-      ? 'image/jpeg'
-      : /^image\/(jpeg|png|webp)$/.test(normalizedMime)
-        ? normalizedMime
+  const safeMime: 'image/jpeg' | 'image/png' | 'image/webp' =
+    normalizedMime === 'image/png'
+      ? 'image/png'
+      : normalizedMime === 'image/webp'
+        ? 'image/webp'
         : 'image/jpeg';
 
-  try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      store: false,
-      system_instruction:
-        'Anda adalah ahli agronomi perkebunan kopi (Puslitkoka Indonesia). Analisis foto gejala pada tanaman kopi (daun, buah/cherry, cabang, atau pangkal batang). Berikan skrining awal berbahasa Indonesia yang praktis, jujur, tidak menggantikan sensus lapangan, dan memprioritaskan pengendalian hayati/sanitasi sebelum pestisida kimia.',
-      input: [
-        {
-          type: 'image',
-          mime_type: safeMime,
-          data: imageBase64,
-        },
-        {
-          type: 'text',
-          text: `Spesies kebun: ${species || 'kopi'}. Catatan petani: ${notes || 'tidak ada catatan tambahan'}. Identifikasi dugaan utama OPT atau defisiensi hara, ciri visual yang terlihat, dan langkah verifikasi lapangan berikutnya.`,
-        },
-      ],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            suspectedCategory: {
-              type: 'string',
-              enum: ['opt', 'deficiency', 'healthy_or_unclear'],
-            },
-            targetId: {
-              type: 'string',
-              description:
-                'Closest ID from: pbko, karat_daun, cercospora, jamur_upas, nematoda, kutu_hijau, def_n, def_p, def_k, def_mg, def_b, def_zn, or unknown',
-            },
-            suspectedName: { type: 'string' },
-            confidenceLabel: { type: 'string', enum: ['Tinggi', 'Sedang', 'Rendah'] },
-            visualObservations: { type: 'array', items: { type: 'string' } },
-            immediateFieldSteps: { type: 'array', items: { type: 'string' } },
-          },
-          required: [
-            'suspectedCategory',
-            'targetId',
-            'suspectedName',
-            'confidenceLabel',
-            'visualObservations',
-            'immediateFieldSteps',
-          ],
-        },
-      },
-    });
+  // Keep total attempt budget safely within Vercel maxDuration (30s)
+  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 18_000 },
+    { model: 'gemini-helium', thinkingLevel: 'low', timeoutMs: 8_500 },
+  ];
 
-    const rawText = interaction.output_text?.trim();
-    if (!rawText) {
-      sendJson(res, 502, { error: 'Model tidak mengembalikan hasil analisis gambar.' });
-      return;
+  let lastClassified: { status: number; message: string; retryable: boolean } | null = null;
+
+  for (const attempt of attempts) {
+    try {
+      const interaction = await ai.interactions.create(
+        {
+          model: attempt.model,
+          store: false,
+          generation_config: {
+            thinking_level: attempt.thinkingLevel,
+          },
+          system_instruction:
+            'Anda adalah ahli agronomi perkebunan kopi (Puslitkoka Indonesia). Analisis foto gejala pada tanaman kopi (daun, buah/cherry, cabang, atau pangkal batang). Berikan skrining awal berbahasa Indonesia yang praktis, jujur, tidak menggantikan sensus lapangan, dan memprioritaskan pengendalian hayati/sanitasi sebelum pestisida kimia. Pilih targetId yang paling tepat dari enum yang disediakan, atau "unknown" jika tidak cocok/bukan tanaman kopi.',
+          input: [
+            {
+              type: 'image',
+              mime_type: safeMime,
+              data: imageBase64,
+            },
+            {
+              type: 'text',
+              text: `Spesies kebun: ${species || 'kopi'}. Catatan petani: ${notes || 'tidak ada catatan tambahan'}. Identifikasi dugaan utama OPT atau defisiensi hara, ciri visual yang terlihat, dan langkah verifikasi lapangan berikutnya.`,
+            },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                suspectedCategory: {
+                  type: 'string',
+                  enum: ['opt', 'deficiency', 'healthy_or_unclear'],
+                },
+                targetId: {
+                  type: 'string',
+                  enum: [...COFFEE_PHOTO_TARGET_IDS],
+                  description: 'Closest matching coffee OPT or deficiency ID, or unknown if unclear.',
+                },
+                suspectedName: { type: 'string' },
+                confidenceLabel: { type: 'string', enum: ['Tinggi', 'Sedang', 'Rendah'] },
+                visualObservations: { type: 'array', items: { type: 'string' } },
+                immediateFieldSteps: { type: 'array', items: { type: 'string' } },
+              },
+              required: [
+                'suspectedCategory',
+                'targetId',
+                'suspectedName',
+                'confidenceLabel',
+                'visualObservations',
+                'immediateFieldSteps',
+              ],
+            },
+          },
+        },
+        {
+          timeout_ms: attempt.timeoutMs,
+          retries: { strategy: 'none' },
+        },
+      );
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        lastClassified = {
+          status: 502,
+          message: 'Model tidak mengembalikan hasil analisis gambar.',
+          retryable: true,
+        };
+        continue;
+      }
+
+      try {
+        const analysis = parseCoffeePhotoAnalysis(rawText);
+        sendJson(res, 200, { ok: true, analysis });
+        return;
+      } catch {
+        lastClassified = {
+          status: 502,
+          message: 'Hasil analisis gambar tidak terbaca dengan benar. Silakan ulangi unggah foto.',
+          retryable: true,
+        };
+        continue;
+      }
+    } catch (err) {
+      const classified = classifyGeminiPhotoError(err);
+      lastClassified = classified;
+      if (!classified.retryable) {
+        sendJson(res, classified.status, { error: classified.message });
+        return;
+      }
     }
-    const parsed = JSON.parse(rawText);
-    sendJson(res, 200, { ok: true, analysis: parsed });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Gagal memproses analisis foto.';
-    sendJson(res, 500, { error: msg });
   }
+
+  sendJson(res, lastClassified?.status ?? 503, {
+    error:
+      lastClassified?.message ??
+      'Layanan skrining foto AI sementara tidak dapat merespons. Silakan coba beberapa saat lagi.',
+  });
 }
+

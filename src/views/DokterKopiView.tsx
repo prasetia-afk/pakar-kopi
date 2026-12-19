@@ -32,7 +32,9 @@ import {
 } from '../domain/coffeeDoctorEngine';
 import { formatShortDate, todayIsoDate } from '../utils/formatters';
 import { prepareSymptomImageForUpload } from '../utils/imageUpload';
+import { sanitizeDecimalDraft, parseFlexibleDecimal } from '../utils/numberInput';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import { SelectWithManual } from '../components/SelectWithManual';
 import type {
   CoffeeBlock,
   DetailMode,
@@ -93,7 +95,9 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   const [selectedOptId, setSelectedOptId] = useState(COFFEE_OPTS[0].id);
   const [optCheckedIds, setOptCheckedIds] = useState<string[]>([]);
   const [optFilter, setOptFilter] = useState<'all' | 'hama' | 'penyakit'>('all');
-  const [tankSize, setTankSize] = useState<14 | 16 | 20>(16);
+  const [tankSize, setTankSize] = useState<number>(16);
+  const [customTankMode, setCustomTankMode] = useState(false);
+  const [customTankDraft, setCustomTankDraft] = useState('16');
   const [isOptChemOpen, setIsOptChemOpen] = useState(false);
   const [isDefChemOpen, setIsDefChemOpen] = useState(false);
   const [affectedTreesInput, setAffectedTreesInput] = useState('12');
@@ -418,7 +422,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
     setSavingCell(true);
     const key = `${selectedCell.row}_${selectedCell.tree}`;
     const existing = findEffectiveHotspot(selectedCell.row, selectedCell.tree);
-    const cleanOpt = (cellOptType.trim() || hotspotOptType).slice(0, 60);
+    const cleanOpt = (cellOptType.trim() || hotspotOptType.trim() || HOTSPOT_OPT_CHOICES[0]).slice(0, 60);
     const cleanNotes = cellNotes.trim().slice(0, 300);
 
     try {
@@ -997,14 +1001,18 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                           <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
                             Ukuran Tangki Semprot:
                           </span>
-                          <div className="inline-flex gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
                             {([14, 16, 20] as const).map((vol) => (
                               <button
                                 key={vol}
                                 type="button"
-                                onClick={() => setTankSize(vol)}
+                                onClick={() => {
+                                  setCustomTankMode(false);
+                                  setTankSize(vol);
+                                  setCustomTankDraft(String(vol));
+                                }}
                                 className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold ${
-                                  tankSize === vol
+                                  !customTankMode && tankSize === vol
                                     ? 'bg-[#1B4332] text-white'
                                     : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
                                 }`}
@@ -1012,6 +1020,38 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                                 {vol} L
                               </button>
                             ))}
+                            <button
+                              type="button"
+                              onClick={() => setCustomTankMode(true)}
+                              className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                                customTankMode
+                                  ? 'bg-[#1B4332] text-white'
+                                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              Manual
+                            </button>
+                            {customTankMode && (
+                              <div className="inline-flex items-center gap-1 ml-1">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  aria-label="Volume tangki semprot manual (liter)"
+                                  value={customTankDraft}
+                                  onChange={(e) => {
+                                    const draft = sanitizeDecimalDraft(e.target.value);
+                                    setCustomTankDraft(draft);
+                                    const parsed = parseFlexibleDecimal(draft);
+                                    if (Number.isFinite(parsed) && parsed > 0) {
+                                      setTankSize(Math.max(1, Math.min(5000, Number(parsed.toFixed(1)))));
+                                    }
+                                  }}
+                                  placeholder="Mis. 18"
+                                  className="w-16 min-h-[28px] px-2 py-0.5 rounded-md border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums"
+                                />
+                                <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">L</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -1264,14 +1304,18 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                     <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
                       Ukuran Tangki Semprot / Kocor:
                     </span>
-                    <div className="inline-flex gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {([14, 16, 20] as const).map((vol) => (
                         <button
                           key={vol}
                           type="button"
-                          onClick={() => setTankSize(vol)}
+                          onClick={() => {
+                            setCustomTankMode(false);
+                            setTankSize(vol);
+                            setCustomTankDraft(String(vol));
+                          }}
                           className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold ${
-                            tankSize === vol
+                            !customTankMode && tankSize === vol
                               ? 'bg-[#1B4332] text-white'
                               : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
                           }`}
@@ -1279,6 +1323,38 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                           {vol} L
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        onClick={() => setCustomTankMode(true)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                          customTankMode
+                            ? 'bg-[#1B4332] text-white'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        Manual
+                      </button>
+                      {customTankMode && (
+                        <div className="inline-flex items-center gap-1 ml-1">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label="Volume tangki kocor/semprot manual (liter)"
+                            value={customTankDraft}
+                            onChange={(e) => {
+                              const draft = sanitizeDecimalDraft(e.target.value);
+                              setCustomTankDraft(draft);
+                              const parsed = parseFlexibleDecimal(draft);
+                              if (Number.isFinite(parsed) && parsed > 0) {
+                                setTankSize(Math.max(1, Math.min(5000, Number(parsed.toFixed(1)))));
+                              }
+                            }}
+                            placeholder="Mis. 25"
+                            className="w-16 min-h-[28px] px-2 py-0.5 rounded-md border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums"
+                          />
+                          <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">L</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1403,18 +1479,15 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
           {/* Default Marker Settings & Quick Tap Mode */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Jenis OPT bawaan untuk penandaan titik"
+              <SelectWithManual
+                ariaLabel="Jenis OPT bawaan untuk penandaan titik"
                 value={hotspotOptType}
-                onChange={(e) => setHotspotOptType(e.target.value)}
+                onChange={(v) => setHotspotOptType(v)}
+                options={HOTSPOT_OPT_CHOICES.map((optLabel) => ({ value: optLabel, label: optLabel }))}
+                manualPlaceholder="Contoh: Penggerek Batang Merah"
+                maxLength={60}
                 className="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-              >
-                {HOTSPOT_OPT_CHOICES.map((optLabel) => (
-                  <option key={optLabel} value={optLabel}>
-                    {optLabel}
-                  </option>
-                ))}
-              </select>
+              />
               <select
                 aria-label="Tingkat keparahan bawaan"
                 value={hotspotSeverity}
@@ -1629,21 +1702,16 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label htmlFor="cell-opt" className="block text-[11px] font-semibold mb-1">Jenis OPT</label>
-                  <select
+                  <SelectWithManual
                     id="cell-opt"
                     value={cellOptType}
-                    onChange={(e) => setCellOptType(e.target.value)}
+                    onChange={(v) => setCellOptType(v)}
+                    options={HOTSPOT_OPT_CHOICES.map((optLabel) => ({ value: optLabel, label: optLabel }))}
+                    manualPlaceholder="Contoh: Penggerek Batang Merah"
+                    maxLength={60}
+                    required
                     className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                  >
-                    {HOTSPOT_OPT_CHOICES.map((optLabel) => (
-                      <option key={optLabel} value={optLabel}>
-                        {optLabel}
-                      </option>
-                    ))}
-                    {!HOTSPOT_OPT_CHOICES.includes(cellOptType) && (
-                      <option value={cellOptType}>{cellOptType}</option>
-                    )}
-                  </select>
+                  />
                 </div>
                 <div>
                   <label htmlFor="cell-status" className="block text-[11px] font-semibold mb-1">Status Penanganan</label>

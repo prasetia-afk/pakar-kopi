@@ -662,7 +662,13 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
                             : 'text-[#1B4332] dark:text-emerald-400'
                       }`}
                     >
-                      {ann.category === 'penting' ? 'Penting' : ann.category === 'jadwal' ? 'Jadwal' : 'Info'}
+                      {ann.category === 'penting'
+                        ? 'Penting'
+                        : ann.category === 'jadwal'
+                          ? 'Jadwal'
+                          : ann.category === 'info'
+                            ? 'Info'
+                            : ann.category}
                     </span>
                     {ann.targetGroup && (
                       <>

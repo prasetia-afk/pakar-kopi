@@ -13,7 +13,7 @@ export interface CoffeeConversionInput {
   defectPercent?: number;
   moisturePercent?: number;
   pricePerKgIdr: number;
-  priceUnit: 'cherry' | 'green_bean';
+  priceUnit: 'cherry' | 'green_bean' | 'parchment_hs' | (string & {});
 }
 
 export interface CoffeeConversionResult {
@@ -67,7 +67,11 @@ export function convertCoffeeHarvest(input: CoffeeConversionInput): CoffeeConver
   }
 
   const grossRevenueIdr = Math.round(
-    input.priceUnit === 'green_bean' ? greenBeanKg * input.pricePerKgIdr : cherry * input.pricePerKgIdr
+    input.priceUnit === 'green_bean'
+      ? greenBeanKg * input.pricePerKgIdr
+      : input.priceUnit === 'parchment_hs'
+        ? parchmentHsKg * input.pricePerKgIdr
+        : cherry * input.pricePerKgIdr
   );
 
   return {

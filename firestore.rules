@@ -113,7 +113,7 @@ service cloud.firestore {
         data.keys().hasOnly(['title', 'body', 'category', 'eventDate', 'location', 'targetGroup', 'authorUid', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 3 && data.title.size() <= 150 &&
         data.body is string && data.body.size() >= 3 && data.body.size() <= 2000 &&
-        data.category in ['penting', 'jadwal', 'info'] &&
+        (data.category in ['penting', 'jadwal', 'info'] || (data.category is string && data.category.size() >= 2 && data.category.size() <= 40)) &&
         (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 40)) &&
         (!('location' in data) || (data.location is string && data.location.size() <= 150)) &&
         (!('targetGroup' in data) || (data.targetGroup is string && data.targetGroup.size() <= 120)) &&
@@ -144,7 +144,7 @@ service cloud.firestore {
         data.blockName is string && data.blockName.size() >= 2 && data.blockName.size() <= 120 &&
         (!('villageName' in data) || (data.villageName is string && data.villageName.size() <= 120)) &&
         (!('farmerGroup' in data) || (data.farmerGroup is string && data.farmerGroup.size() <= 120)) &&
-        data.species in ['arabika', 'robusta', 'liberika', 'tidak_diketahui'] &&
+        (data.species in ['arabika', 'robusta', 'liberika', 'tidak_diketahui'] || (data.species is string && data.species.size() >= 2 && data.species.size() <= 60)) &&
         data.cultivarId is string && data.cultivarId.size() >= 2 && data.cultivarId.size() <= 60 &&
         data.areaHa is number && data.areaHa > 0 && data.areaHa <= 10000 &&
         data.treeCount is int && data.treeCount >= 1 && data.treeCount <= 5000000 &&
@@ -153,11 +153,11 @@ service cloud.firestore {
         (!('shadePercent' in data) || (data.shadePercent is number && data.shadePercent >= 0 && data.shadePercent <= 100)) &&
         data.elevationMdpl is number && data.elevationMdpl >= 0 && data.elevationMdpl <= 3500 &&
         data.plantYear is int && data.plantYear >= 1950 && data.plantYear <= 2100 &&
-        data.soilType in ['andisol', 'latosol', 'podsolik', 'alluvial'] &&
+        (data.soilType in ['andisol', 'latosol', 'podsolik', 'alluvial'] || (data.soilType is string && data.soilType.size() >= 2 && data.soilType.size() <= 60)) &&
         (!('soilPh' in data) || (data.soilPh is number && data.soilPh >= 3.0 && data.soilPh <= 9.0)) &&
-        data.topography in ['datar', 'bergelombang', 'berbukit'] &&
-        data.seedQuality in ['unggul_puslitkoka', 'lokal_seleksi'] &&
-        data.treatmentProgram in ['terpadu_puslitkoka', 'demplot_naungan', 'kontrol_swadaya'] &&
+        (data.topography in ['datar', 'bergelombang', 'berbukit'] || (data.topography is string && data.topography.size() >= 2 && data.topography.size() <= 60)) &&
+        (data.seedQuality in ['unggul_puslitkoka', 'lokal_seleksi'] || (data.seedQuality is string && data.seedQuality.size() >= 2 && data.seedQuality.size() <= 60)) &&
+        (data.treatmentProgram in ['terpadu_puslitkoka', 'demplot_naungan', 'kontrol_swadaya'] || (data.treatmentProgram is string && data.treatmentProgram.size() >= 2 && data.treatmentProgram.size() <= 60)) &&
         data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
         data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
         (!('bmkgAdm4Code' in data) || (data.bmkgAdm4Code is string && data.bmkgAdm4Code.size() >= 13 && data.bmkgAdm4Code.size() <= 20 && data.bmkgAdm4Code.matches('^[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}\\.[0-9]{4}$'))) &&
@@ -210,13 +210,13 @@ service cloud.firestore {
         data.date is string && data.date.size() >= 8 && data.date.size() <= 30 &&
         data.cherryKg is number && data.cherryKg > 0 && data.cherryKg <= 1000000 &&
         data.redCherryPercent is number && data.redCherryPercent >= 0 && data.redCherryPercent <= 100 &&
-        data.processMethod in ['natural', 'honey', 'full_washed', 'semi_washed'] &&
+        (data.processMethod in ['natural', 'honey', 'full_washed', 'semi_washed'] || (data.processMethod is string && data.processMethod.size() >= 2 && data.processMethod.size() <= 60)) &&
         (!('defectPercent' in data) || (data.defectPercent is number && data.defectPercent >= 0 && data.defectPercent <= 100)) &&
         (!('moisturePercent' in data) || (data.moisturePercent is number && data.moisturePercent >= 5 && data.moisturePercent <= 80)) &&
         (!('parchmentHsKg' in data) || (data.parchmentHsKg is number && data.parchmentHsKg >= 0 && data.parchmentHsKg <= 1000000)) &&
         data.greenBeanKg is number && data.greenBeanKg >= 0 && data.greenBeanKg <= 1000000 &&
         (!('pricePerKgIdr' in data) || (data.pricePerKgIdr is number && data.pricePerKgIdr >= 0 && data.pricePerKgIdr <= 10000000)) &&
-        (!('priceUnit' in data) || data.priceUnit in ['cherry', 'green_bean']) &&
+        (!('priceUnit' in data) || (data.priceUnit in ['cherry', 'green_bean', 'parchment_hs'] || (data.priceUnit is string && data.priceUnit.size() >= 2 && data.priceUnit.size() <= 40))) &&
         data.grossRevenueIdr is number && data.grossRevenueIdr >= 0 && data.grossRevenueIdr <= 10000000000 &&
         (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
         data.createdAt is timestamp;

@@ -2,13 +2,13 @@ export type UserRole = 'farmer_binaan' | 'researcher_admin';
 export type ApprovalStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 export type DetailMode = 'sederhana' | 'profesional';
 
-export type CoffeeSpecies = 'arabika' | 'robusta' | 'liberika' | 'tidak_diketahui';
-export type SoilType = 'andisol' | 'latosol' | 'podsolik' | 'alluvial';
-export type Topography = 'datar' | 'bergelombang' | 'berbukit';
-export type SeedQuality = 'unggul_puslitkoka' | 'lokal_seleksi';
-export type TreatmentProgram = 'terpadu_puslitkoka' | 'demplot_naungan' | 'kontrol_swadaya';
+export type CoffeeSpecies = 'arabika' | 'robusta' | 'liberika' | 'tidak_diketahui' | (string & {});
+export type SoilType = 'andisol' | 'latosol' | 'podsolik' | 'alluvial' | (string & {});
+export type Topography = 'datar' | 'bergelombang' | 'berbukit' | (string & {});
+export type SeedQuality = 'unggul_puslitkoka' | 'lokal_seleksi' | (string & {});
+export type TreatmentProgram = 'terpadu_puslitkoka' | 'demplot_naungan' | 'kontrol_swadaya' | (string & {});
 export type WeatherRegime = 'optimal' | 'hujan_lebat' | 'kemarau';
-export type ProcessMethod = 'natural' | 'honey' | 'full_washed' | 'semi_washed';
+export type ProcessMethod = 'natural' | 'honey' | 'full_washed' | 'semi_washed' | (string & {});
 
 export type KioskFertilizerKey =
   | 'urea'
@@ -66,7 +66,7 @@ export interface CoopAnnouncement {
   id: string;
   title: string;
   body: string;
-  category: 'penting' | 'jadwal' | 'info';
+  category: 'penting' | 'jadwal' | 'info' | (string & {});
   eventDate?: string;
   location?: string;
   targetGroup?: string;
@@ -141,7 +141,7 @@ export interface HarvestLog {
   parchmentHsKg?: number;
   greenBeanKg: number;
   pricePerKgIdr?: number;
-  priceUnit?: 'cherry' | 'green_bean';
+  priceUnit?: 'cherry' | 'green_bean' | 'parchment_hs' | (string & {});
   grossRevenueIdr: number;
   notes?: string;
   createdAt?: unknown;

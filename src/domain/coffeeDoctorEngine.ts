@@ -69,27 +69,31 @@ function formatCompactCount(val: number): string {
 }
 
 export function formatPracticalTankMeasure(
-  tankVolumeLiters: 14 | 16 | 20,
+  tankVolumeLiters: number,
   dosePerLiter: number,
   unit: 'g' | 'ml',
   formulationType: 'liquid' | 'powder'
 ): string {
-  const total = tankVolumeLiters * dosePerLiter;
+  const safeTank = Number.isFinite(tankVolumeLiters) && tankVolumeLiters > 0 ? tankVolumeLiters : 16;
+  const total = safeTank * dosePerLiter;
+  const tankLabel = Number.isInteger(safeTank)
+    ? String(safeTank)
+    : safeTank.toFixed(1).replace('.', ',');
   if (formulationType === 'liquid' || unit === 'ml') {
     const caps = total / 10;
     const sdm = total / 15;
     const sdt = total / 5;
     if (total < 15) {
-      return `±${formatCompactCount(caps)} tutup botol (≈ ${formatCompactCount(sdt)} sdt) / tangki ${tankVolumeLiters}L`;
+      return `±${formatCompactCount(caps)} tutup botol (≈ ${formatCompactCount(sdt)} sdt) / tangki ${tankLabel}L`;
     }
-    return `±${formatCompactCount(caps)} tutup botol (≈ ${formatCompactCount(sdm)} sdm / ${formatCompactCount(sdt)} sdt) / tangki ${tankVolumeLiters}L`;
+    return `±${formatCompactCount(caps)} tutup botol (≈ ${formatCompactCount(sdm)} sdm / ${formatCompactCount(sdt)} sdt) / tangki ${tankLabel}L`;
   }
   const sdm = total / 11;
   const sdt = total / 3.5;
   if (total < 15) {
-    return `±${formatCompactCount(sdt)} sdt rata (serbuk; timbang bila perlu) / tangki ${tankVolumeLiters}L`;
+    return `±${formatCompactCount(sdt)} sdt rata (serbuk; timbang bila perlu) / tangki ${tankLabel}L`;
   }
-  return `±${formatCompactCount(sdm)} sdm rata (≈ ${formatCompactCount(sdt)} sdt) / tangki ${tankVolumeLiters}L`;
+  return `±${formatCompactCount(sdm)} sdm rata (≈ ${formatCompactCount(sdt)} sdt) / tangki ${tankLabel}L`;
 }
 
 export const COFFEE_DEFICIENCIES: CoffeeDeficiencyItem[] = [
@@ -852,17 +856,18 @@ export interface SprayTankCalculation {
 }
 
 export function calculateSprayTankMix(
-  tankVolumeLiters: 14 | 16 | 20,
+  tankVolumeLiters: number,
   dosePerLiter: number,
   unit: 'g' | 'ml',
   sprayVolumeLitersPerHa = 400
 ): SprayTankCalculation {
-  const dosePerTank = Number((tankVolumeLiters * dosePerLiter).toFixed(1));
-  const estimatedTanksPerHa = Number((sprayVolumeLitersPerHa / tankVolumeLiters).toFixed(1));
+  const safeVol = Number.isFinite(tankVolumeLiters) && tankVolumeLiters > 0 ? tankVolumeLiters : 16;
+  const dosePerTank = Number((safeVol * dosePerLiter).toFixed(1));
+  const estimatedTanksPerHa = Number((sprayVolumeLitersPerHa / safeVol).toFixed(1));
   const totalProductPerHa = Number((sprayVolumeLitersPerHa * dosePerLiter).toFixed(0));
 
   return {
-    tankVolumeLiters,
+    tankVolumeLiters: safeVol,
     productDosePerLiter: dosePerLiter,
     unit,
     dosePerTank,

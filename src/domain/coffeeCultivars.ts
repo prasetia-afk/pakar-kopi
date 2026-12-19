@@ -615,11 +615,22 @@ export const COFFEE_CULTIVARS: CoffeeCultivar[] = [
 ];
 
 export function getCultivarById(id: string): CoffeeCultivar {
-  return COFFEE_CULTIVARS.find((c) => c.id === id) || COFFEE_CULTIVARS[0];
+  const found = COFFEE_CULTIVARS.find((c) => c.id === id);
+  if (found) return found;
+  const unknownBase =
+    COFFEE_CULTIVARS.find((c) => c.species === 'tidak_diketahui') || COFFEE_CULTIVARS[COFFEE_CULTIVARS.length - 1];
+  const label = (id || '').trim() || 'Varietas / Klon Manual';
+  return {
+    ...unknownBase,
+    id: label,
+    name: `${label} (Input Manual)`,
+  };
 }
 
 export function getCultivarsBySpecies(species: CoffeeSpecies): CoffeeCultivar[] {
-  return COFFEE_CULTIVARS.filter((c) => c.species === species);
+  const matched = COFFEE_CULTIVARS.filter((c) => c.species === species);
+  if (matched.length > 0) return matched;
+  return COFFEE_CULTIVARS.filter((c) => c.species === 'tidak_diketahui');
 }
 
 export function assessElevationSuitability(

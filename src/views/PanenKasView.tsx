@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Pencil, Plus, Printer, Search, Trash2, X } from 'lucide-react';
 import { DualBarChart } from '../components/SimpleCharts';
+import { SelectWithManual } from '../components/SelectWithManual';
 import { convertCoffeeHarvest, summarizeBlockFinancials } from '../domain/harvestCashbookEngine';
 import { downloadTextFile, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
 import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
@@ -70,7 +71,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   const [hProcess, setHProcess] = useState<ProcessMethod>('full_washed');
   const [hDefectPct, setHDefectPct] = useState('3');
   const [hMoisturePct, setHMoisturePct] = useState('12.5');
-  const [hPriceUnit, setHPriceUnit] = useState<'cherry' | 'green_bean'>('green_bean');
+  const [hPriceUnit, setHPriceUnit] = useState<'cherry' | 'green_bean' | 'parchment_hs' | (string & {})>('green_bean');
   const [hPrice, setHPrice] = useState('105000');
   const [hNotes, setHNotes] = useState('');
   const [harvestError, setHarvestError] = useState<string | null>(null);
@@ -205,6 +206,13 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
     const moisturePercent = Number.isFinite(parsedMoistureVal) ? Math.max(8, Math.min(25, parsedMoistureVal)) : 12.5;
     const pricePerKgIdr = Math.max(0, Math.min(100000000, parsedPrice));
 
+    const cleanProcess = (hProcess.trim() || 'full_washed').slice(0, 60);
+    const cleanPriceUnit = (hPriceUnit.trim() || 'green_bean').slice(0, 40);
+    if (cleanProcess.length < 2 || cleanPriceUnit.length < 2) {
+      setHarvestError('Metode pengolahan dan satuan harga manual minimal 2 karakter.');
+      return;
+    }
+
     const id = editingHarvest?.id || `harv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cleanNotes = hNotes.trim().slice(0, 500);
     const harvest: HarvestLog = {
@@ -214,17 +222,18 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       date: hDate,
       cherryKg,
       redCherryPercent,
-      processMethod: hProcess,
+      processMethod: cleanProcess,
       defectPercent,
       moisturePercent,
       parchmentHsKg: previewConv.parchmentHsKg,
       greenBeanKg: previewConv.greenBeanKg,
       pricePerKgIdr,
-      priceUnit: hPriceUnit,
+      priceUnit: cleanPriceUnit,
       grossRevenueIdr: previewConv.grossRevenueIdr,
       ...(editingHarvest || cleanNotes ? { notes: cleanNotes } : {}),
     };
 
+    const processDisplay = (PROCESS_LABELS[cleanProcess] || cleanProcess).split('(')[0].trim();
     const existingCash = cashbook.find((c) => c.linkedHarvestId === id);
     const linkedCash: CashbookEntry | null =
       !editingHarvest || existingCash
@@ -235,7 +244,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
             date: hDate,
             type: 'income',
             category: 'Penjualan Kopi',
-            description: `Penjualan ${PROCESS_LABELS[hProcess].split('(')[0].trim()} (${formatNumber(previewConv.greenBeanKg, 1)} kg GB)`,
+            description: `Penjualan ${processDisplay} (${formatNumber(previewConv.greenBeanKg, 1)} kg GB)`,
             amountIdr: previewConv.grossRevenueIdr,
             linkedHarvestId: id,
           }
@@ -255,8 +264,13 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   const handleCashSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCashError(null);
+    const cleanCategory = (cCategory.trim() || 'Lainnya').slice(0, 60);
+    if (cleanCategory.length < 2) {
+      setCashError('Kategori transaksi manual wajib minimal 2 karakter.');
+      return;
+    }
     const rawDesc = cDesc.trim().slice(0, 300);
-    const description = rawDesc.length >= 2 ? rawDesc : cCategory;
+    const description = rawDesc.length >= 2 ? rawDesc : cleanCategory;
     const parsedAmount = parseFlexibleDecimal(cAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
       setCashError('Nominal transaksi harus berupa angka yang valid.');
@@ -268,7 +282,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       blockId: block.id,
       date: cDate,
       type: cType,
-      category: cCategory,
+      category: cleanCategory,
       description,
       amountIdr: Math.max(0, Math.min(10000000000, Math.round(parsedAmount))),
       ...(editingCash?.linkedHarvestId ? { linkedHarvestId: editingCash.linkedHarvestId } : {}),
@@ -509,7 +523,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                         {formatShortDate(h.date)} · {formatNumber(h.cherryKg, 0)} kg Cherry → {formatNumber(h.greenBeanKg, 1)} kg GB
                       </p>
                       <p className="text-slate-500 dark:text-slate-400">
-                        {PROCESS_LABELS[h.processMethod]} · Petik Merah {h.redCherryPercent}% · {formatIdr(h.grossRevenueIdr)}
+                        {PROCESS_LABELS[h.processMethod] || h.processMethod} · Petik Merah {h.redCherryPercent}% · {formatIdr(h.grossRevenueIdr)}
                       </p>
                       {h.notes && <p className="text-[11px] text-slate-500 dark:text-slate-400">{h.notes}</p>}
                     </div>
@@ -759,18 +773,32 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="harv-proc" className="block text-xs font-semibold mb-1">Metode Pengolahan</label>
-                  <select id="harv-proc" value={hProcess} onChange={(e) => setHProcess(e.target.value as ProcessMethod)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
-                    {Object.entries(PROCESS_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>{label}</option>
-                    ))}
-                  </select>
+                  <SelectWithManual
+                    id="harv-proc"
+                    value={hProcess}
+                    onChange={(v) => setHProcess(v as ProcessMethod)}
+                    options={Object.entries(PROCESS_LABELS).map(([k, label]) => ({ value: k, label }))}
+                    manualPlaceholder="Contoh: Anaerobic Natural / Wine Process"
+                    maxLength={60}
+                    required
+                  />
                 </div>
                 <div>
                   <label htmlFor="harv-unit" className="block text-xs font-semibold mb-1">Satuan Harga Jual</label>
-                  <select id="harv-unit" value={hPriceUnit} onChange={(e) => setHPriceUnit(e.target.value as 'cherry' | 'green_bean')} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
-                    <option value="green_bean">Harga Green Bean (Rp/kg)</option>
-                    <option value="cherry">Harga Gelondong Merah (Rp/kg)</option>
-                  </select>
+                  <SelectWithManual
+                    id="harv-unit"
+                    value={hPriceUnit}
+                    onChange={(v) => setHPriceUnit(v)}
+                    options={[
+                      { value: 'green_bean', label: 'Harga Green Bean (Rp/kg)' },
+                      { value: 'parchment_hs', label: 'Harga Gabah / Parchment HS (Rp/kg)' },
+                      { value: 'cherry', label: 'Harga Gelondong Merah (Rp/kg)' },
+                    ]}
+                    manualPlaceholder="Contoh: Rp/kg kopi asalan / gelondong kering"
+                    manualHint="Untuk satuan manual, estimasi omzet memakai basis berat cherry segar."
+                    maxLength={40}
+                    required
+                  />
                 </div>
                 <div>
                   <label htmlFor="harv-price" className="block text-xs font-semibold mb-1">Harga Jual (Rp/kg)</label>
@@ -884,14 +912,22 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
               </div>
               <div>
                 <label htmlFor="cash-cat" className="block text-xs font-semibold mb-1">Kategori</label>
-                <select id="cash-cat" value={cCategory} onChange={(e) => setCCategory(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
-                  <option value="Tenaga Petik & Pangkas">Tenaga Petik &amp; Pangkas</option>
-                  <option value="Pemupukan & Amelioran">Pemupukan &amp; Amelioran</option>
-                  <option value="Pengendalian OPT (PHT)">Pengendalian OPT (PHT)</option>
-                  <option value="Pasca-Panen & Pengolahan">Pasca-Panen &amp; Pengolahan</option>
-                  <option value="Penjualan Kopi">Penjualan Kopi</option>
-                  <option value="Lainnya">Lainnya</option>
-                </select>
+                <SelectWithManual
+                  id="cash-cat"
+                  value={cCategory}
+                  onChange={(v) => setCCategory(v)}
+                  options={[
+                    { value: 'Tenaga Petik & Pangkas', label: 'Tenaga Petik & Pangkas' },
+                    { value: 'Pemupukan & Amelioran', label: 'Pemupukan & Amelioran' },
+                    { value: 'Pengendalian OPT (PHT)', label: 'Pengendalian OPT (PHT)' },
+                    { value: 'Pasca-Panen & Pengolahan', label: 'Pasca-Panen & Pengolahan' },
+                    { value: 'Penjualan Kopi', label: 'Penjualan Kopi' },
+                    { value: 'Lainnya', label: 'Lainnya' },
+                  ]}
+                  manualPlaceholder="Contoh: Iuran Koperasi / Sewa Lahan / Listrik"
+                  maxLength={60}
+                  required
+                />
               </div>
               <div>
                 <label htmlFor="cash-desc" className="block text-xs font-semibold mb-1">Uraian Transaksi</label>

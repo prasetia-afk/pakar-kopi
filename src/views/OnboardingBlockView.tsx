@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { CloudRain, ExternalLink, LocateFixed, LogOut, MapPin, RefreshCw, Save, Sun, ThermometerSun, X } from 'lucide-react';
 import { BmkgAdm4Selector } from '../components/BmkgAdm4Selector';
-import { COFFEE_CULTIVARS, assessElevationSuitability, getCultivarsBySpecies } from '../domain/coffeeCultivars';
+import { SelectWithManual } from '../components/SelectWithManual';
+import { COFFEE_CULTIVARS, assessElevationSuitability, getCultivarById, getCultivarsBySpecies } from '../domain/coffeeCultivars';
 import { estimateCoffeeRab } from '../domain/fertilizerEngine';
 import { COFFEE_REGION_PRESETS } from '../domain/locationUtils';
 import { normalizeBmkgAdm4 } from '../domain/weatherHybrid';
@@ -81,8 +82,12 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
 
   const availableCultivars = getCultivarsBySpecies(species);
-  const activeCultivar =
-    availableCultivars.find((c) => c.id === cultivarId) || availableCultivars[0] || COFFEE_CULTIVARS[0];
+  const isPresetCultivar = availableCultivars.some((c) => c.id === cultivarId);
+  const activeCultivar = isPresetCultivar
+    ? availableCultivars.find((c) => c.id === cultivarId) || availableCultivars[0]
+    : cultivarId.trim().length > 0
+      ? getCultivarById(cultivarId)
+      : availableCultivars[0] || COFFEE_CULTIVARS[0];
   const parsedElevation = parseFlexibleDecimal(elevationMdpl);
   const elevationNum = Number.isFinite(parsedElevation) ? parsedElevation : 0;
   const elevationCheck = assessElevationSuitability(activeCultivar, elevationNum);
@@ -93,7 +98,8 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
   const handleSpeciesChange = (nextSpecies: CoffeeSpecies) => {
     setSpecies(nextSpecies);
     const list = getCultivarsBySpecies(nextSpecies);
-    if (list.length > 0) {
+    const isKnownSpecies = ['arabika', 'robusta', 'liberika', 'tidak_diketahui'].includes(nextSpecies);
+    if (isKnownSpecies && list.length > 0) {
       setCultivarId(list[0].id);
       setSpacingLabel(list[0].recommendedSpacing.split('(')[0].trim());
       setTreeCount(String(Math.round(areaNum * list[0].treesPerHa)));
@@ -239,6 +245,19 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
       const cleanAdm4 = normalizeBmkgAdm4(bmkgAdm4Code);
       const cleanAdm4Label = cleanAdm4 && bmkgAdm4Label ? bmkgAdm4Label.trim().slice(0, 160) : undefined;
 
+      const cleanSpecies = (species.trim() || 'tidak_diketahui').slice(0, 60);
+      const cleanCultivar = (cultivarId.trim() || activeCultivar.id || 'kopi_tidak_diketahui').slice(0, 60);
+      const cleanSoil = (soilType.trim() || 'andisol').slice(0, 60);
+      const cleanTopo = (topography.trim() || 'bergelombang').slice(0, 60);
+      const cleanSeed = (seedQuality.trim() || 'lokal_seleksi').slice(0, 60);
+      const cleanProgram = (treatmentProgram.trim() || 'kontrol_swadaya').slice(0, 60);
+
+      if (cleanSpecies.length < 2 || cleanCultivar.length < 2 || cleanSoil.length < 2 || cleanTopo.length < 2 || cleanSeed.length < 2 || cleanProgram.length < 2) {
+        setFormError('Setiap isian manual (spesies, kultivar, tanah, topografi, bibit, atau program) wajib minimal 2 karakter.');
+        setSaving(false);
+        return;
+      }
+
       const block: CoffeeBlock = {
         ...(initialBlock || {}),
         id: initialBlock?.id || `block_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -247,8 +266,8 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
         blockName: blockName.trim().slice(0, 120),
         villageName: (villageName.trim() || 'Desa Sentra Kopi').slice(0, 120),
         farmerGroup: (farmerGroup.trim() || 'Poktan Kopi Nusantara').slice(0, 120),
-        species,
-        cultivarId: activeCultivar.id,
+        species: cleanSpecies,
+        cultivarId: cleanCultivar,
         areaHa: Math.max(0.05, Math.min(10000, Number(parsedArea.toFixed(2)))),
         treeCount: Math.max(1, Math.min(5000000, parsedTrees)),
         spacingLabel: (spacingLabel.trim() || '2,5 × 2,5 m').slice(0, 60),
@@ -256,11 +275,11 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
         shadePercent: clampedShade,
         elevationMdpl: clampedElevation,
         plantYear: clampedYear,
-        soilType,
+        soilType: cleanSoil,
         soilPh: clampedPh,
-        topography,
-        seedQuality,
-        treatmentProgram,
+        topography: cleanTopo,
+        seedQuality: cleanSeed,
+        treatmentProgram: cleanProgram,
         latitude: clampedLat,
         longitude: clampedLng,
         bmkgAdm4Code: cleanAdm4,
@@ -403,34 +422,36 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
               <label htmlFor="blk-species" className="block text-xs font-semibold mb-1">
                 Spesies Kopi
               </label>
-              <select
+              <SelectWithManual
                 id="blk-species"
                 value={species}
-                onChange={(e) => handleSpeciesChange(e.target.value as CoffeeSpecies)}
+                onChange={(v) => handleSpeciesChange(v as CoffeeSpecies)}
+                options={[
+                  { value: 'arabika', label: 'Arabika (Coffea arabica)' },
+                  { value: 'robusta', label: 'Robusta (Coffea canephora)' },
+                  { value: 'liberika', label: 'Liberika (Coffea liberica)' },
+                  { value: 'tidak_diketahui', label: 'Tidak Diketahui / Campuran Kebun' },
+                ]}
+                manualPlaceholder="Contoh: Excelsa / Campuran Arabika-Robusta"
+                maxLength={60}
+                required
                 className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-              >
-                <option value="arabika">Arabika (Coffea arabica)</option>
-                <option value="robusta">Robusta (Coffea canephora)</option>
-                <option value="liberika">Liberika (Coffea liberica)</option>
-                <option value="tidak_diketahui">Tidak Diketahui / Campuran Kebun</option>
-              </select>
+              />
             </div>
             <div>
               <label htmlFor="blk-cultivar" className="block text-xs font-semibold mb-1">
                 Kultivar / Klon Unggul
               </label>
-              <select
+              <SelectWithManual
                 id="blk-cultivar"
-                value={activeCultivar.id}
-                onChange={(e) => setCultivarId(e.target.value)}
+                value={cultivarId}
+                onChange={(v) => setCultivarId(v)}
+                options={availableCultivars.map((c) => ({ value: c.id, label: c.name }))}
+                manualPlaceholder="Contoh: Bourbon / Typica / Lokal Ateng Super"
+                maxLength={60}
+                required
                 className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-              >
-                {availableCultivars.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
             <div>
               <label htmlFor="blk-mdpl" className="block text-xs font-semibold mb-1">
@@ -549,32 +570,40 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             <label htmlFor="blk-soil" className="block text-xs font-semibold mb-1">
               Jenis Tanah
             </label>
-            <select
+            <SelectWithManual
               id="blk-soil"
               value={soilType}
-              onChange={(e) => setSoilType(e.target.value as SoilType)}
+              onChange={(v) => setSoilType(v as SoilType)}
+              options={[
+                { value: 'andisol', label: 'Andisol (Vulkanik Subur)' },
+                { value: 'latosol', label: 'Latosol / Inceptisol' },
+                { value: 'podsolik', label: 'PMK / Podsolik Merah Kuning' },
+                { value: 'alluvial', label: 'Alluvial / Gambut Terkelola' },
+              ]}
+              manualPlaceholder="Contoh: Regosol berpasir / Tanah kapur"
+              maxLength={60}
+              required
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-            >
-              <option value="andisol">Andisol (Vulkanik Subur)</option>
-              <option value="latosol">Latosol / Inceptisol</option>
-              <option value="podsolik">PMK / Podsolik Merah Kuning</option>
-              <option value="alluvial">Alluvial / Gambut Terkelola</option>
-            </select>
+            />
           </div>
           <div>
             <label htmlFor="blk-topo" className="block text-xs font-semibold mb-1">
               Topografi Lahan
             </label>
-            <select
+            <SelectWithManual
               id="blk-topo"
               value={topography}
-              onChange={(e) => setTopography(e.target.value as Topography)}
+              onChange={(v) => setTopography(v as Topography)}
+              options={[
+                { value: 'datar', label: 'Datar (<8°)' },
+                { value: 'bergelombang', label: 'Bergelombang (8–15°)' },
+                { value: 'berbukit', label: 'Berbukit / Teras (>15°)' },
+              ]}
+              manualPlaceholder="Contoh: Lereng terjal / Terasering 30°"
+              maxLength={60}
+              required
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-            >
-              <option value="datar">Datar (&lt;8°)</option>
-              <option value="bergelombang">Bergelombang (8–15°)</option>
-              <option value="berbukit">Berbukit / Teras (&gt;15°)</option>
-            </select>
+            />
           </div>
           <div>
             <label htmlFor="blk-ph" className="block text-xs font-semibold mb-1">
@@ -609,30 +638,38 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             <label htmlFor="blk-seed" className="block text-xs font-semibold mb-1">
               Asal &amp; Mutu Bibit
             </label>
-            <select
+            <SelectWithManual
               id="blk-seed"
               value={seedQuality}
-              onChange={(e) => setSeedQuality(e.target.value as SeedQuality)}
+              onChange={(v) => setSeedQuality(v as SeedQuality)}
+              options={[
+                { value: 'unggul_puslitkoka', label: 'Bibit Unggul Bersertifikat (Puslitkoka)' },
+                { value: 'lokal_seleksi', label: 'Bibit Seleksi Kebun Lokal (Kalibrasi 85%)' },
+              ]}
+              manualPlaceholder="Contoh: Sambung pucuk kebun sendiri / Hibah dinas"
+              maxLength={60}
+              required
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-            >
-              <option value="unggul_puslitkoka">Bibit Unggul Bersertifikat (Puslitkoka)</option>
-              <option value="lokal_seleksi">Bibit Seleksi Kebun Lokal (Kalibrasi 85%)</option>
-            </select>
+            />
           </div>
           <div>
             <label htmlFor="blk-prog" className="block text-xs font-semibold mb-1">
               Program Pendampingan
             </label>
-            <select
+            <SelectWithManual
               id="blk-prog"
               value={treatmentProgram}
-              onChange={(e) => setTreatmentProgram(e.target.value as TreatmentProgram)}
+              onChange={(v) => setTreatmentProgram(v as TreatmentProgram)}
+              options={[
+                { value: 'terpadu_puslitkoka', label: 'Paket Agronomi Terpadu Puslitkoka' },
+                { value: 'demplot_naungan', label: 'Demplot Naungan & PHT Terarah' },
+                { value: 'kontrol_swadaya', label: 'Petak Kontrol Swadaya Petani' },
+              ]}
+              manualPlaceholder="Contoh: Kemitraan koperasi / Organik mandiri"
+              maxLength={60}
+              required
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-            >
-              <option value="terpadu_puslitkoka">Paket Agronomi Terpadu Puslitkoka</option>
-              <option value="demplot_naungan">Demplot Naungan &amp; PHT Terarah</option>
-              <option value="kontrol_swadaya">Petak Kontrol Swadaya Petani</option>
-            </select>
+            />
           </div>
         </div>
 

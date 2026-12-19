@@ -13,6 +13,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
+import { SelectWithManual } from '../components/SelectWithManual';
 import {
   MONTH_FULL_ID,
   buildDuesCsv,
@@ -268,6 +269,11 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
       setAnnError('Isi pengumuman minimal 3 karakter.');
       return;
     }
+    const cleanCat = (annCat.trim() || 'info').slice(0, 40);
+    if (cleanCat.length < 2) {
+      setAnnError('Kategori pengumuman manual minimal 2 karakter.');
+      return;
+    }
     setSavingAnn(true);
     try {
       await onSaveAnnouncement(
@@ -275,7 +281,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
           id: `ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           title,
           body,
-          category: annCat,
+          category: cleanCat,
           ...(annDate ? { eventDate: annDate } : {}),
           ...(annLocation.trim() ? { location: annLocation.trim().slice(0, 150) } : {}),
           targetGroup: 'Semua Poktan',
@@ -939,11 +945,19 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label htmlFor="ann-cat" className="block text-xs font-semibold mb-1">Kategori</label>
-                  <select id="ann-cat" value={annCat} onChange={(e) => setAnnCat(e.target.value as CoopAnnouncement['category'])} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
-                    <option value="jadwal">Jadwal</option>
-                    <option value="penting">Penting</option>
-                    <option value="info">Info</option>
-                  </select>
+                  <SelectWithManual
+                    id="ann-cat"
+                    value={annCat}
+                    onChange={(v) => setAnnCat(v as CoopAnnouncement['category'])}
+                    options={[
+                      { value: 'jadwal', label: 'Jadwal' },
+                      { value: 'penting', label: 'Penting' },
+                      { value: 'info', label: 'Info' },
+                    ]}
+                    manualPlaceholder="Contoh: Peringatan Cuaca / Rapat"
+                    maxLength={40}
+                    required
+                  />
                 </div>
                 <div>
                   <label htmlFor="ann-date" className="block text-xs font-semibold mb-1">Tanggal Kegiatan</label>

@@ -605,3 +605,29 @@ test('buildBlockWritePayload and resolveOutboxPayload preserve integer types and
   assert.equal('bmkgAdm4Label' in newSet, false);
 });
 
+test('manual input values work cleanly across cultivar lookup, harvest conversion, and spray tank calculator', () => {
+  const manualCultivar = getCultivarById('Lokal Ateng Super');
+  assert.equal(manualCultivar.id, 'Lokal Ateng Super');
+  assert.ok(manualCultivar.name.includes('Lokal Ateng Super'));
+
+  const manualSpeciesCultivars = getCultivarsBySpecies('excelsa');
+  assert.ok(manualSpeciesCultivars.length >= 1);
+
+  const hsHarvest = convertCoffeeHarvest({
+    species: 'excelsa',
+    cherryKg: 500,
+    redCherryPercent: 92,
+    processMethod: 'Wine Process',
+    defectPercent: 3,
+    moisturePercent: 12.5,
+    pricePerKgIdr: 45000,
+    priceUnit: 'parchment_hs',
+  });
+  assert.equal(hsHarvest.parchmentHsKg, 115);
+  assert.equal(hsHarvest.grossRevenueIdr, Math.round(115 * 45000));
+
+  const customTank = calculateSprayTankMix(25, 2, 'ml', 400);
+  assert.equal(customTank.tankVolumeLiters, 25);
+  assert.equal(customTank.dosePerTank, 50);
+  assert.equal(customTank.estimatedTanksPerHa, 16);
+});

@@ -1,4 +1,4 @@
-import express, { type Express } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import {
   handleAnalyzeCoffeePhoto,
   handleHealth,
@@ -14,7 +14,7 @@ import {
   handleWilayahProvinces,
   handleWilayahRegencies,
   handleWilayahVillages,
-} from './apiHandlers';
+} from './apiHandlers.js';
 
 export function registerApiRoutes(app: Express): void {
   app.set('trust proxy', 1);
@@ -43,6 +43,33 @@ export function registerApiRoutes(app: Express): void {
 
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  // Always return JSON for Express body-parser / unexpected API errors instead of HTML.
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : typeof err === 'object' &&
+            err !== null &&
+            'statusCode' in err &&
+            typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
+    const isPayloadTooLarge = status === 413;
+    const isInvalidJson =
+      status === 400 && err instanceof SyntaxError;
+    const message = isPayloadTooLarge
+      ? 'Ukuran file foto terlalu besar untuk diproses server. Ambil ulang foto berukuran lebih kecil.'
+      : isInvalidJson
+        ? 'Format permintaan JSON tidak valid.'
+        : 'Terjadi kesalahan internal pada server API.';
+    if (!res.headersSent) {
+      res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+    }
   });
 }
 

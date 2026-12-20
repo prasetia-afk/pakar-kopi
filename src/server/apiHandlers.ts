@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { GoogleGenAI } from '@google/genai';
-import { parseCoordinatesInput } from '../domain/locationUtils';
+import { parseCoordinatesInput } from '../domain/locationUtils.js';
 import {
   mapBmkgSlotsToDaily,
   mergeHybrid5DayForecast,
   normalizeBmkgAdm4,
-} from '../domain/weatherHybrid';
-import { getSharedResearcherAuth } from './researcherAuth';
+} from '../domain/weatherHybrid.js';
+import { getSharedResearcherAuth } from './researcherAuth.js';
 import type { WeatherForecastDay } from '../types/coffee';
 
 export type NodeApiRequest = IncomingMessage & {

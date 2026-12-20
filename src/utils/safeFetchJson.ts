@@ -43,11 +43,14 @@ export async function safeFetchJson<T = Record<string, unknown>>(
       errorMessage: !resp.ok ? errText || `Permintaan gagal (HTTP ${resp.status}).` : undefined,
     };
   } catch {
+    const isInvocationFailed = /FUNCTION_INVOCATION_FAILED/i.test(trimmed);
     return {
       ok: false,
       status: resp.status,
       data: null,
-      errorMessage: `Format data server tidak valid (HTTP ${resp.status}).`,
+      errorMessage: isInvocationFailed
+        ? `Server API gagal dijalankan (HTTP ${resp.status}). Periksa log fungsi di dashboard hosting atau pastikan perubahan terbaru sudah ter-deploy.`
+        : `Format data server tidak valid (HTTP ${resp.status}).`,
     };
   }
 }

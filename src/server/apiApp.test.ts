@@ -54,6 +54,16 @@ test('single Vercel api/index.ts routes health, researcher, validation, and 404 
     assert.equal(unknownRes.status, 404);
     const unknownJson = (await unknownRes.json()) as { error: string };
     assert.ok(unknownJson.error.includes('tidak ditemukan'));
+
+    const malformedJsonRes = await fetch(`${baseUrl}/api/coffee-doctor/analyze-photo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{broken',
+    });
+    assert.equal(malformedJsonRes.status, 400);
+    assert.ok(malformedJsonRes.headers.get('content-type')?.includes('application/json'));
+    const malformedJson = (await malformedJsonRes.json()) as { error: string };
+    assert.ok(malformedJson.error.length > 0);
   });
 });
 

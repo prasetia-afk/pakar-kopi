@@ -3,7 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { registerApiRoutes } from './src/server/apiApp';
+import { registerApiRoutes } from './src/server/apiApp.js';
 
 dotenv.config();
 

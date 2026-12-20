@@ -15,7 +15,7 @@ import {
   handleWilayahVillages,
   type NodeApiRequest,
   type NodeApiResponse,
-} from '../../src/server/apiHandlers';
+} from '../../src/server/apiHandlers.js';
 
 export interface CfPagesContext {
   request: Request;

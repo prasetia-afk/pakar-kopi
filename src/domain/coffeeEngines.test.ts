@@ -833,5 +833,617 @@ test('coop settings, user profile, and announcement validators mirror Firestore 
   assert.equal(validAnn.sanitized?.targetGroup, 'Poktan A');
 });
 
+import {
+  makeValidFirestoreDocId,
+  parseAndValidateBackupJson,
+  prepareBlockForCloudImport,
+} from './backupEngine';
+import {
+  buildHarvestCsv,
+  buildUpcomingReminders,
+  filterAnnouncementsForGroup,
+  validateDueNote,
+} from './coopAnalyticsEngine';
+import {
+  buildFarmerCashflowPdfModel,
+  buildResearcherPdfModel,
+  sanitizeReportApproval,
+} from './pdfReportData';
+import { DEMO_COOP_SETTINGS } from '../data/demoSeedData';
+
+test('backupEngine validates JSON, sanitizes Firestore IDs, counts records, and remaps ownerUid', () => {
+  assert.equal(parseAndValidateBackupJson('{broken').ok, false);
+  assert.equal(parseAndValidateBackupJson(JSON.stringify({ blocks: [] })).ok, false);
+  assert.equal(makeValidFirestoreDocId('bad/id with spaces!', 'blk', 0), 'bad_id_with_spaces_');
+
+  const raw = JSON.stringify({
+    exportedAt: '2026-12-20T00:00:00.000Z',
+    blocks: [{ ...DEMO_BLOCKS[0], id: 'blk/lama 1' }],
+    harvestsByBlock: {
+      'blk/lama 1': [{ ...DEMO_HARVEST_LOGS[0], id: 'harv/1' }],
+    },
+    cashbookByBlock: {
+      'blk/lama 1': [{ ...DEMO_CASHBOOK_ENTRIES[0], id: 'cash:1' }],
+    },
+  });
+  const parsed = parseAndValidateBackupJson(raw);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data?.counts.blocks, 1);
+  assert.equal(parsed.data?.counts.harvests, 1);
+  assert.equal(parsed.data?.counts.cashbook, 1);
+  assert.equal(parsed.data?.counts.totalRecords, 3);
+  const newBlockId = parsed.data!.blocks[0].id;
+  assert.match(newBlockId, /^[a-zA-Z0-9_-]{1,128}$/);
+  assert.equal(parsed.data?.harvestsByBlock[newBlockId]?.[0].blockId, newBlockId);
+
+  const cloudBlock = prepareBlockForCloudImport(parsed.data!.blocks[0], 'uid-cloud-target');
+  assert.equal(cloudBlock.ownerUid, 'uid-cloud-target');
+  assert.equal(cloudBlock.id, newBlockId);
+});
+
+test('waived dues status, notes, due note validation, and CSV export work accurately', () => {
+  const dues = [
+    { id: 'd1', memberUid: 'u1', year: 2026, month: 1, status: 'paid' as const, amountIdr: 50000, paidAt: '2026-01-05' },
+    {
+      id: 'd2',
+      memberUid: 'u1',
+      year: 2026,
+      month: 2,
+      status: 'waived' as const,
+      amountIdr: 50000,
+      note: 'Dibebaskan karena gagal panen',
+    },
+  ];
+  const res = evaluateMemberDues('u1', dues, 2026, 50000, 2026, 3);
+  assert.equal(res.paidMonthsCount, 1);
+  assert.equal(res.waivedMonthsCount, 1);
+  assert.equal(res.settledMonthsCount, 2);
+  assert.deepEqual(res.overdueMonths, [3]);
+  assert.equal(res.totalPaidYearIdr, 50000);
+  assert.equal(res.cells[1].state, 'waived');
+  assert.equal(res.cells[1].note, 'Dibebaskan karena gagal panen');
+
+  const csv = buildDuesCsv([{ ...DEMO_USERS[0], uid: 'u1', fullName: 'Petani Uji' }], dues, 2026, 50000, 2026, 3);
+  assert.ok(csv.includes('Dibebaskan'));
+  assert.ok(csv.includes('Dibebaskan karena gagal panen'));
+
+  assert.equal(validateDueNote('x'.repeat(301)).ok, false);
+  assert.equal(validateDueNote('  OK  ').sanitized, 'OK');
+});
+
+test('buildHarvestCsv neutralizes formula cells and includes yields', () => {
+  const csv = buildHarvestCsv('=Blok Bahaya', [
+    {
+      ...DEMO_HARVEST_LOGS[0],
+      notes: '@catatan',
+      cherryKg: 100,
+      greenBeanKg: 18,
+    },
+  ]);
+  assert.ok(csv.includes('"\'=Blok Bahaya"'));
+  assert.ok(csv.includes('"\'@catatan"'));
+  assert.ok(csv.includes('18'));
+});
+
+test('filterAnnouncementsForGroup and buildUpcomingReminders surface relevant items', () => {
+  const anns = [
+    { id: 'a1', title: 'Umum', body: 'x', category: 'info' as const, targetGroup: 'Semua Poktan', authorUid: 'a' },
+    { id: 'a2', title: 'Khusus A', body: 'x', category: 'jadwal' as const, targetGroup: 'Poktan A', authorUid: 'a' },
+    { id: 'a3', title: 'Khusus B', body: 'x', category: 'penting' as const, targetGroup: 'Poktan B', authorUid: 'a' },
+  ];
+  const filtered = filterAnnouncementsForGroup(anns, 'Poktan A');
+  assert.equal(filtered.targeted.length, 2);
+  assert.equal(filtered.hiddenCount, 1);
+
+  const duesEval = evaluateMemberDues('u1', [], 2026, 50000, 2026, 12);
+  const reminders = buildUpcomingReminders({
+    fieldLogs: [
+      {
+        id: 'fl1',
+        ownerUid: 'u1',
+        blockId: 'b1',
+        date: '2026-12-01',
+        category: 'opt',
+        targetId: 'pbko',
+        targetName: 'PBKo',
+        evidenceScore: 80,
+        gateTier: 'Tervalidasi',
+        severity: 'high',
+        affectedTreesCount: 5,
+        actionTaken: 'Sanitasi',
+        recheckDate: '2026-12-10',
+        status: 'monitoring',
+      },
+    ],
+    duesEval,
+    coopSettings: DEMO_COOP_SETTINGS,
+    fertilizations: [
+      {
+        id: 'ft1',
+        ownerUid: 'u1',
+        blockId: 'b1',
+        date: '2026-12-15',
+        stageCode: 'AWAL_HUJAN',
+        fertilizerType: 'Dolomit (18% MgO)',
+        totalKg: 100,
+        totalCostIdr: 100000,
+      },
+    ],
+    now: new Date(2026, 11, 20, 12, 0),
+  });
+  assert.ok(reminders.some((r) => r.kind === 'opt_recheck' && r.urgency === 'overdue'));
+  assert.ok(reminders.some((r) => r.kind === 'dues'));
+  assert.ok(reminders.some((r) => r.kind === 'fertilizer_gap'));
+});
+
+test('pdfReportData strictly uses real farmer inputs, omits empty approval, and supports unlimited signatories', () => {
+  assert.equal(sanitizeReportApproval({ signatories: [{ id: '1', name: '  ', role: '' }] }).signatories.length, 0);
+  const many = sanitizeReportApproval({
+    city: 'Takengon',
+    dateIso: '2026-12-20',
+    signatories: [
+      { id: '1', name: 'A', role: 'Ketua' },
+      { id: '2', name: 'B', role: 'Sekretaris' },
+      { id: '3', name: 'C', role: 'Bendahara' },
+      { id: '4', name: 'D', role: 'Peneliti' },
+    ],
+  });
+  assert.equal(many.signatories.length, 4);
+
+  const emptyModel = buildFarmerCashflowPdfModel({
+    block: DEMO_BLOCKS[0],
+    harvests: [],
+    cashbook: [],
+    periodYear: 2026,
+  });
+  assert.equal(emptyModel.hasAnyData, false);
+  assert.equal(emptyModel.totals.incomeIdr, 0);
+  assert.equal(emptyModel.totals.expenseIdr, 0);
+  assert.equal(emptyModel.transactions.length, 0);
+  assert.equal(emptyModel.harvests.length, 0);
+
+  const populated = buildFarmerCashflowPdfModel({
+    block: DEMO_BLOCKS[0],
+    harvests: DEMO_HARVEST_LOGS.filter((h) => h.blockId === DEMO_BLOCKS[0].id),
+    cashbook: DEMO_CASHBOOK_ENTRIES.filter((c) => c.blockId === DEMO_BLOCKS[0].id),
+    periodYear: 'all',
+  });
+  assert.equal(populated.hasAnyData, true);
+  assert.ok(populated.totals.transactionCount > 0);
+  assert.equal(
+    populated.transactions[populated.transactions.length - 1].runningBalanceIdr,
+    populated.totals.netProfitIdr
+  );
+
+  const resModel = buildResearcherPdfModel({
+    coopSettings: DEMO_COOP_SETTINGS,
+    members: DEMO_USERS,
+    blocks: DEMO_BLOCKS,
+    harvestsByBlock: { [DEMO_BLOCKS[0].id]: DEMO_HARVEST_LOGS },
+    cashbookByBlock: { [DEMO_BLOCKS[0].id]: DEMO_CASHBOOK_ENTRIES },
+    fieldLogsByBlock: {},
+    dues: DEMO_DUES_RECORDS,
+    announcements: [],
+    benchmarkYear: 'all',
+    speciesFilter: 'all',
+    duesYear: 2026,
+    currentYear: 2026,
+    currentMonth: 12,
+  });
+  assert.equal(resModel.summary.totalBlocks, DEMO_BLOCKS.length);
+  assert.ok(resModel.duesMatrix.length > 0);
+  assert.ok(resModel.blocksDetail.length === DEMO_BLOCKS.length);
+});
+
+import {
+  buildBenchmarkXlsxSheets,
+  buildCashbookXlsxSheet,
+  buildDuesXlsxSheet,
+  buildFertilizationXlsxSheet,
+  buildFieldLogXlsxSheet,
+  buildHarvestXlsxSheet,
+  createXlsxWorkbook,
+  sanitizeExcelCell,
+  sanitizeExcelSheetName,
+} from '../utils/xlsxExport';
+
+test('xlsxExport neutralizes formulas, preserves numeric cells, and builds valid multi-sheet workbooks', () => {
+  // Formula-injection neutralization on strings while keeping numbers numeric
+  assert.equal(sanitizeExcelCell('=SUM(A1:A5)'), "'=SUM(A1:A5)");
+  assert.equal(sanitizeExcelCell('+123'), "'+123");
+  assert.equal(sanitizeExcelCell('-10'), "'-10");
+  assert.equal(sanitizeExcelCell('@cmd'), "'@cmd");
+  assert.equal(sanitizeExcelCell('\tformula'), "'\tformula");
+  assert.equal(sanitizeExcelCell(125000), 125000);
+  assert.equal(sanitizeExcelCell(12.5), 12.5);
+  assert.equal(sanitizeExcelCell(Number.NaN), '');
+  assert.equal(sanitizeExcelCell(null), '');
+
+  // Sheet name sanitization (max 31 chars, strips illegal Excel chars)
+  assert.equal(sanitizeExcelSheetName('Kas: Blok/A?*[2026]'), 'Kas Blok A 2026');
+  assert.ok(sanitizeExcelSheetName('A'.repeat(50)).length === 31);
+
+  const cashSheet = buildCashbookXlsxSheet(
+    DEMO_BLOCKS[0].blockName,
+    DEMO_CASHBOOK_ENTRIES.filter((c) => c.blockId === DEMO_BLOCKS[0].id)
+  );
+  assert.ok(cashSheet.rows.length > 0);
+  assert.equal(typeof cashSheet.rows[0][5], 'number');
+  assert.equal(typeof cashSheet.rows[0][7], 'number');
+
+  const harvestSheet = buildHarvestXlsxSheet(
+    DEMO_BLOCKS[0].blockName,
+    DEMO_HARVEST_LOGS.filter((h) => h.blockId === DEMO_BLOCKS[0].id)
+  );
+  assert.ok(harvestSheet.rows.length > 0);
+  assert.equal(typeof harvestSheet.rows[0][2], 'number');
+
+  const fertSheet = buildFertilizationXlsxSheet(
+    DEMO_BLOCKS[0].blockName,
+    [
+      {
+        id: 'f1',
+        ownerUid: 'u1',
+        blockId: DEMO_BLOCKS[0].id,
+        date: '2026-04-12',
+        stageCode: 'AWAL_HUJAN',
+        fertilizerType: 'Urea (46% N)',
+        totalKg: 100,
+        totalCostIdr: 270000,
+        notes: '=note',
+      },
+    ],
+    { AWAL_HUJAN: 'Tahap 1 — Awal Hujan' }
+  );
+  assert.equal(fertSheet.rows[0][5], 100);
+  assert.equal(fertSheet.rows[0][6], 270000);
+
+  const duesSheet = buildDuesXlsxSheet(
+    DEMO_USERS,
+    [
+      ...DEMO_DUES_RECORDS,
+      {
+        id: 'd_waived_test',
+        memberUid: DEMO_USERS[1].uid,
+        year: 2026,
+        month: 12,
+        amountIdr: 0,
+        status: 'waived',
+        note: 'Keringanan pasca-hujan',
+      },
+    ],
+    2026,
+    DEMO_COOP_SETTINGS.defaultMonthlyAmountIdr,
+    2026,
+    12
+  );
+  assert.ok(duesSheet.rows.some((r) => r.includes('Dibebaskan')));
+  assert.ok(duesSheet.rows.some((r) => String(r[r.length - 1]).includes('Keringanan pasca-hujan')));
+
+  const benchmark = buildResearchBenchmark(
+    DEMO_BLOCKS,
+    { [DEMO_BLOCKS[0].id]: DEMO_HARVEST_LOGS },
+    { [DEMO_BLOCKS[0].id]: DEMO_CASHBOOK_ENTRIES },
+    {},
+    'all'
+  );
+  const benchmarkSheets = buildBenchmarkXlsxSheets(benchmark.rows, benchmark.treatmentSummary);
+  assert.equal(benchmarkSheets.length, 2);
+  const wb = createXlsxWorkbook(benchmarkSheets);
+  assert.deepEqual(wb.SheetNames, ['Benchmark Blok', 'Ringkasan Perlakuan']);
+  assert.equal(wb.Sheets['Benchmark Blok']['A2'].v, DEMO_BLOCKS[0].blockName);
+
+  const fieldLogSheet = buildFieldLogXlsxSheet(DEMO_BLOCKS[0].blockName, [
+    {
+      id: 'fl1',
+      ownerUid: 'u1',
+      blockId: DEMO_BLOCKS[0].id,
+      date: '2026-10-10',
+      category: 'opt',
+      targetId: 'pbko',
+      targetName: 'PBKo',
+      evidenceScore: 80,
+      severity: 'high',
+      affectedTreesCount: 12,
+      actionTaken: 'Petik bubuk',
+      status: 'active',
+      notes: '+cek ulang',
+    },
+  ]);
+  assert.equal(fieldLogSheet.rows[0][4], 80);
+  const flWb = createXlsxWorkbook([fieldLogSheet]);
+  assert.equal(flWb.Sheets['Field Log']['K2'].v, "'+cek ulang");
+});
+
+import {
+  buildAgronomyIcsCalendar,
+  buildSeasonAgronomyCalendar,
+} from './agronomyCalendarEngine';
+import {
+  SNI_TARGET_MOISTURE_PCT,
+  analyzePostHarvestBatch,
+  validatePostHarvestLogInput,
+} from './postHarvestEngine';
+import { calculateSprayerCalibration } from '../data/pocketGuideData';
+import {
+  RESEARCH_DATASET_CODEBOOK,
+  RESEARCH_DATASET_HEADERS,
+  buildResearchDatasetCsv,
+  buildResearchDatasetRows,
+  buildResearchDatasetXlsxSheets,
+} from './researchDatasetEngine';
+import { DEMO_POST_HARVEST_LOGS } from '../data/demoSeedData';
+
+test('agronomyCalendarEngine builds seasonal calendar, conflict waits, OPT rechecks, and RFC 5545 .ics export', () => {
+  const cal = buildSeasonAgronomyCalendar({
+    block: DEMO_BLOCKS[0],
+    fertilizations: [
+      {
+        id: 'ft-cal-1',
+        ownerUid: 'u1',
+        blockId: DEMO_BLOCKS[0].id,
+        date: '2026-10-10',
+        stageCode: 'AWAL_HUJAN',
+        fertilizerType: 'Dolomit (18% MgO)',
+        totalKg: 100,
+        totalCostIdr: 120000,
+      },
+      {
+        id: 'ft-cal-2',
+        ownerUid: 'u1',
+        blockId: DEMO_BLOCKS[0].id,
+        date: '2026-11-05',
+        stageCode: 'AWAL_HUJAN',
+        fertilizerType: 'SP-36 (36% P2O5)',
+        totalKg: 50,
+        totalCostIdr: 250000,
+      },
+    ],
+    fieldLogs: [
+      {
+        id: 'fl-cal-1',
+        ownerUid: 'u1',
+        blockId: DEMO_BLOCKS[0].id,
+        date: '2026-06-01',
+        category: 'opt',
+        targetId: 'pbko',
+        targetName: 'PBKo',
+        evidenceScore: 85,
+        severity: 'high',
+        affectedTreesCount: 10,
+        actionTaken: 'Petik bubuk',
+        recheckDate: '2026-06-15',
+        status: 'monitoring',
+      },
+    ],
+    year: 2026,
+  });
+
+  assert.equal(cal.year, 2026);
+  assert.ok(cal.summaryCounts.phenology >= 4);
+  assert.ok(cal.summaryCounts.fertilizer >= 3);
+  assert.ok(cal.summaryCounts.conflict_wait >= 2, 'Expected 21-day Dolomit and 14-day SP-36 conflict wait events');
+  assert.equal(cal.summaryCounts.opt_recheck, 1);
+  assert.ok(cal.events.some((e) => e.date === '2026-10-31' && e.kind === 'conflict_wait'));
+  assert.ok(cal.events.some((e) => e.date === '2026-11-19' && e.kind === 'conflict_wait'));
+  assert.ok(cal.events.some((e) => e.date === '2026-06-15' && e.kind === 'opt_recheck'));
+
+  const ics = buildAgronomyIcsCalendar('Blok Test; Utara', cal.events.slice(0, 2));
+  assert.ok(ics.includes('\r\n'), 'ICS must use CRLF line endings');
+  assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0'));
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:'));
+  assert.ok(ics.includes('BEGIN:VALARM'));
+  assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
+});
+
+test('postHarvestEngine calculates SNI 12.5% drying progress, weather ETA, shrink, and validates inputs', () => {
+  const completed = DEMO_POST_HARVEST_LOGS[0];
+  const compAnalysis = analyzePostHarvestBatch(completed, null);
+  assert.equal(compAnalysis.sniMoistureOk, true);
+  assert.ok(compAnalysis.latestMoisturePercent <= SNI_TARGET_MOISTURE_PCT);
+  assert.equal(compAnalysis.estimatedDaysToSni125, 0);
+  assert.ok(compAnalysis.dryingShrinkPercent !== null && compAnalysis.dryingShrinkPercent > 0);
+  assert.ok(compAnalysis.storageShrinkPercent !== null && compAnalysis.storageShrinkPercent > 0);
+
+  const active = DEMO_POST_HARVEST_LOGS[1];
+  const dryWeather = {
+    latitude: 4.6,
+    longitude: 96.8,
+    fetchedAt: '2026-12-20T00:00:00.000Z',
+    total5DayRainMm: 5,
+    recommendedRegime: 'optimal' as const,
+    advisory: 'Optimal',
+    days: [{ date: '2026-12-20', precipitationMm: 1, weatherCode: 0, tempMin: 16, tempMax: 27, humidityAvg: 65, weatherDesc: 'Cerah' }],
+  };
+  const rainyWeather = {
+    ...dryWeather,
+    total5DayRainMm: 95,
+    recommendedRegime: 'hujan_lebat' as const,
+    days: [{ date: '2026-12-20', precipitationMm: 25, weatherCode: 65, tempMin: 15, tempMax: 21, humidityAvg: 91, weatherDesc: 'Hujan Lebat' }],
+  };
+  const dryEst = analyzePostHarvestBatch(active, dryWeather);
+  const rainyEst = analyzePostHarvestBatch(active, rainyWeather);
+  assert.equal(dryEst.weatherRiskLevel, 'optimal');
+  assert.equal(rainyEst.weatherRiskLevel, 'risiko_tinggi');
+  assert.ok(rainyEst.estimatedDaysToSni125 >= dryEst.estimatedDaysToSni125);
+
+  assert.equal(
+    validatePostHarvestLogInput({
+      batchCode: 'X',
+      startDate: '2026-12-20',
+      initialWetKg: 100,
+      initialMoisturePercent: 55,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validatePostHarvestLogInput({
+      batchCode: 'BP-99',
+      startDate: '2026-12-20',
+      initialWetKg: 100,
+      initialMoisturePercent: 55,
+      storedGreenBeanKg: 20,
+      afterStorageGreenBeanKg: 25,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validatePostHarvestLogInput({
+      batchCode: 'BP-99',
+      startDate: '2026-12-20',
+      initialWetKg: 100,
+      initialMoisturePercent: 55,
+      storedGreenBeanKg: 20,
+      afterStorageGreenBeanKg: 19.6,
+      storageDays: 30,
+    }).ok,
+    true
+  );
+});
+
+test('calculateSprayerCalibration computes L/ha, tanks, and rejects invalid inputs', () => {
+  const res = calculateSprayerCalibration({
+    tankLiters: 16,
+    nozzleWidthM: 1.5,
+    testDistanceM: 20,
+    usedWaterLiters: 1.5,
+    areaHa: 2,
+  });
+  assert.ok(res);
+  assert.equal(res.testAreaM2, 30);
+  assert.equal(res.volumeLitersPerHa, 500);
+  assert.equal(res.tanksPerHa, 31.3);
+  assert.equal(res.totalWaterForBlockLiters, 1000);
+  assert.equal(res.tanksForBlock, 62.5);
+
+  assert.equal(
+    calculateSprayerCalibration({
+      tankLiters: 0,
+      nozzleWidthM: 1.5,
+      testDistanceM: 20,
+      usedWaterLiters: 1.5,
+    }),
+    null
+  );
+});
+
+test('researchDatasetEngine aggregates NPK/MgO/B2O3, OPT incidence, HPP, shrink, XLSX codebook, and CSV for SPSS/R', () => {
+  const blk = { ...DEMO_BLOCKS[0], treeCount: 1000, areaHa: 1.0, blockName: '=Blok Uji' };
+  const rows = buildResearchDatasetRows({
+    blocks: [blk],
+    fertilizationsByBlock: {
+      [blk.id]: [
+        {
+          id: 'rf1',
+          ownerUid: 'u1',
+          blockId: blk.id,
+          date: '2026-03-01',
+          stageCode: 'AKHIR_HUJAN',
+          fertilizerType: 'NPK Phonska',
+          totalKg: 100,
+          totalCostIdr: 300000,
+        },
+        {
+          id: 'rf2',
+          ownerUid: 'u1',
+          blockId: blk.id,
+          date: '2026-04-01',
+          stageCode: 'AKHIR_HUJAN',
+          fertilizerType: 'Urea (46% N)',
+          totalKg: 50,
+          totalCostIdr: 135000,
+        },
+      ],
+    },
+    harvestsByBlock: {
+      [blk.id]: [
+        {
+          id: 'rh1',
+          ownerUid: 'u1',
+          blockId: blk.id,
+          date: '2026-07-01',
+          cherryKg: 500,
+          redCherryPercent: 94,
+          moisturePercent: 12.2,
+          defectPercent: 3.1,
+          processMethod: 'full_washed',
+          greenBeanKg: 100,
+          grossRevenueIdr: 10000000,
+        },
+      ],
+    },
+    cashbookByBlock: {
+      [blk.id]: [
+        {
+          id: 'rc1',
+          ownerUid: 'u1',
+          blockId: blk.id,
+          date: '2026-07-01',
+          type: 'income',
+          category: 'Penjualan Kopi',
+          description: 'Jual GB',
+          amountIdr: 10000000,
+        },
+        {
+          id: 'rc2',
+          ownerUid: 'u1',
+          blockId: blk.id,
+          date: '2026-07-02',
+          type: 'expense',
+          category: 'Pupuk',
+          description: 'Beli pupuk',
+          amountIdr: 3000000,
+        },
+      ],
+    },
+    fieldLogsByBlock: {
+      [blk.id]: [
+        {
+          id: 'rfl1',
+          ownerUid: 'u1',
+          blockId: blk.id,
+          date: '2026-05-01',
+          category: 'opt',
+          targetId: 'pbko',
+          targetName: 'PBKo',
+          evidenceScore: 80,
+          severity: 'high',
+          affectedTreesCount: 50,
+          actionTaken: 'Petik bubuk',
+          status: 'active',
+        },
+      ],
+    },
+    postHarvestLogsByBlock: { [blk.id]: [DEMO_POST_HARVEST_LOGS[0]] },
+    yearFilter: 2026,
+  });
+
+  assert.equal(rows.length, 1);
+  const row = rows[0];
+  // NPK Phonska is 15-10-12 in KIOSK_PRODUCTS -> 100kg * 15% = 15 N, 10 P2O5, 12 K2O; Urea 50kg * 46% = 23 N
+  assert.equal(row.fert_n_kg, 38);
+  assert.equal(row.fert_p2o5_kg, 10);
+  assert.equal(row.fert_k2o_kg, 12);
+  assert.equal(row.total_green_bean_kg, 100);
+  assert.equal(row.hpp_idr_per_kg_gb, 30000);
+  assert.equal(row.opt_incidence_pct, 5);
+  assert.equal(row.opt_high_severity_count, 1);
+  assert.equal(row.post_harvest_batches, 1);
+  assert.ok(row.avg_storage_shrink_pct !== null && row.avg_storage_shrink_pct > 0);
+
+  const sheets = buildResearchDatasetXlsxSheets(rows);
+  assert.equal(sheets.length, 2);
+  assert.equal(sheets[0].name, 'Dataset');
+  assert.equal(sheets[1].name, 'Kamus Variabel');
+  assert.equal(RESEARCH_DATASET_HEADERS.length, RESEARCH_DATASET_CODEBOOK.length);
+
+  const csv = buildResearchDatasetCsv(rows);
+  assert.ok(csv.startsWith('\uFEFF"block_id","block_name",'));
+  assert.ok(csv.includes('"\'=Blok Uji"'), 'CSV must neutralize formula injection');
+  assert.ok(csv.includes('12.2'), 'CSV must keep dot decimal for SPSS/R');
+});
+
+
+
 
 

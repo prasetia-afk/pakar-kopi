@@ -42,6 +42,7 @@ import type {
   HarvestLog,
   HotspotTree,
   OfflineOutboxItem,
+  PostHarvestLog,
   UserProfile,
   UserRole,
 } from '../types/coffee';
@@ -213,6 +214,7 @@ export async function flushOfflineOutbox(uid: string): Promise<{
       const needsUpdatedAt =
         item.collectionPath === 'blocks' ||
         item.collectionPath.endsWith('/hotspot_trees') ||
+        item.collectionPath.endsWith('/post_harvest_logs') ||
         isUserProfileDoc ||
         isDueDoc;
 
@@ -511,7 +513,8 @@ export async function adminSetMemberRole(
 
 export async function loadCloudCoopBundle(
   uid: string,
-  isAdmin: boolean
+  isAdmin: boolean,
+  userEmail?: string
 ): Promise<{
   settings: CoopSettings;
   announcements: CoopAnnouncement[];
@@ -590,8 +593,37 @@ export async function loadCloudCoopBundle(
       isAdmin ? 10 : 5,
       (d) => ({ id: d.id, ...(d.data() as Omit<CoffeeBlock, 'id'>) })
     );
-    blocks = blockRes.items;
+    const mergedMap = new Map<string, CoffeeBlock>();
+    for (const b of blockRes.items) {
+      mergedMap.set(b.id, b);
+    }
     if (blockRes.truncated) truncatedCollections.push('daftar blok kebun');
+
+    const normalizedEmail = (userEmail || '').trim().toLowerCase();
+    if (!isAdmin && normalizedEmail.length >= 5) {
+      try {
+        const sharedQuery = query(
+          collection(db, 'blocks'),
+          where('managerEmails', 'array-contains', normalizedEmail)
+        );
+        const sharedRes = await fetchAllPaginated<CoffeeBlock>(
+          sharedQuery,
+          100,
+          3,
+          (d) => ({ id: d.id, ...(d.data() as Omit<CoffeeBlock, 'id'>) })
+        );
+        for (const sb of sharedRes.items) {
+          if (!mergedMap.has(sb.id)) {
+            mergedMap.set(sb.id, sb);
+          }
+        }
+        if (sharedRes.truncated) truncatedCollections.push('blok mandor');
+      } catch {
+        // Non-fatal: owned blocks remain accessible if shared query index is unavailable
+      }
+    }
+
+    blocks = Array.from(mergedMap.values());
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'blocks');
   }
@@ -635,20 +667,46 @@ export async function loadCloudBlockSummaryDetails(blockId: string): Promise<{
   };
 }
 
-export async function loadCloudBlockDetails(blockId: string): Promise<{
+export async function loadCloudBlockResearchExtras(blockId: string): Promise<{
+  fertilizations: FertilizationLog[];
+  postHarvestLogs: PostHarvestLog[];
+  truncated: string[];
+}> {
+  const [fertRes, phRes] = await Promise.all([
+    fetchBlockSubcollection<FertilizationLog>(blockId, 'fertilization_logs'),
+    fetchBlockSubcollection<PostHarvestLog>(blockId, 'post_harvest_logs'),
+  ]);
+  const truncated: string[] = [];
+  if (fertRes.truncated) truncated.push('pemupukan');
+  if (phRes.truncated) truncated.push('pasca-panen');
+  return {
+    fertilizations: fertRes.items,
+    postHarvestLogs: phRes.items,
+    truncated,
+  };
+}
+
+export async function loadCloudBlockDetails(
+  blockId: string,
+  options?: { skipCashbook?: boolean }
+): Promise<{
   fertilizations: FertilizationLog[];
   harvests: HarvestLog[];
   cashbook: CashbookEntry[];
   fieldLogs: FieldLog[];
   hotspots: HotspotTree[];
+  postHarvestLogs: PostHarvestLog[];
   truncated: string[];
 }> {
-  const [fertRes, harvRes, cashRes, flogRes, hsRes] = await Promise.all([
+  const [fertRes, harvRes, cashRes, flogRes, hsRes, phRes] = await Promise.all([
     fetchBlockSubcollection<FertilizationLog>(blockId, 'fertilization_logs'),
     fetchBlockSubcollection<HarvestLog>(blockId, 'harvest_logs'),
-    fetchBlockSubcollection<CashbookEntry>(blockId, 'cashbook_entries'),
+    options?.skipCashbook
+      ? Promise.resolve({ items: [] as CashbookEntry[], truncated: false })
+      : fetchBlockSubcollection<CashbookEntry>(blockId, 'cashbook_entries'),
     fetchBlockSubcollection<FieldLog>(blockId, 'field_logs'),
     fetchBlockSubcollection<HotspotTree>(blockId, 'hotspot_trees'),
+    fetchBlockSubcollection<PostHarvestLog>(blockId, 'post_harvest_logs'),
   ]);
   const truncated: string[] = [];
   if (fertRes.truncated) truncated.push('pemupukan');
@@ -656,6 +714,7 @@ export async function loadCloudBlockDetails(blockId: string): Promise<{
   if (cashRes.truncated) truncated.push('buku kas');
   if (flogRes.truncated) truncated.push('field log');
   if (hsRes.truncated) truncated.push('hotspot');
+  if (phRes.truncated) truncated.push('pasca-panen');
 
   return {
     fertilizations: fertRes.items,
@@ -663,6 +722,7 @@ export async function loadCloudBlockDetails(blockId: string): Promise<{
     cashbook: cashRes.items,
     fieldLogs: flogRes.items,
     hotspots: hsRes.items,
+    postHarvestLogs: phRes.items,
     truncated,
   };
 }
@@ -734,7 +794,7 @@ export async function saveCloudBlock(
 
 export async function saveCloudSubDoc(
   blockId: string,
-  subcollection: 'fertilization_logs' | 'harvest_logs' | 'cashbook_entries' | 'field_logs' | 'hotspot_trees',
+  subcollection: 'fertilization_logs' | 'harvest_logs' | 'cashbook_entries' | 'field_logs' | 'hotspot_trees' | 'post_harvest_logs',
   docId: string,
   payload: Record<string, unknown>,
   label: string,
@@ -774,13 +834,17 @@ export async function saveCloudSubDoc(
       await setDoc(ref, {
         ...cleanPayload,
         createdAt: serverTimestamp(),
-        ...(subcollection === 'hotspot_trees' ? { updatedAt: serverTimestamp() } : {}),
+        ...(subcollection === 'hotspot_trees' || subcollection === 'post_harvest_logs'
+          ? { updatedAt: serverTimestamp() }
+          : {}),
       });
     } else {
       const { ownerUid: _o, blockId: _b, rowIndex: _r, treeIndex: _t, ...updatable } = cleanPayload;
       await updateDoc(ref, {
         ...updatable,
-        ...(subcollection === 'hotspot_trees' ? { updatedAt: serverTimestamp() } : {}),
+        ...(subcollection === 'hotspot_trees' || subcollection === 'post_harvest_logs'
+          ? { updatedAt: serverTimestamp() }
+          : {}),
       });
     }
   } catch (error) {
@@ -808,7 +872,7 @@ export async function saveCloudSubDoc(
 
 export async function deleteCloudSubDoc(
   blockId: string,
-  subcollection: 'fertilization_logs' | 'harvest_logs' | 'cashbook_entries' | 'field_logs' | 'hotspot_trees',
+  subcollection: 'fertilization_logs' | 'harvest_logs' | 'cashbook_entries' | 'field_logs' | 'hotspot_trees' | 'post_harvest_logs',
   docId: string,
   label: string,
   actorUid?: string

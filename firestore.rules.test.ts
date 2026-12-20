@@ -40,3 +40,21 @@ test('firestore.rules covers every collection declared in firebase-blueprint.jso
     assert.ok(leaf && rules.includes(`match /${leaf}/`), `Missing match block for ${colPath}`);
   }
 });
+
+test('firestore.rules isolates cashbook_entries from mandor and validates post_harvest_logs & managerEmails', () => {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  assert.ok(rules.includes('function isBlockManager(blockId)'), 'isBlockManager helper required');
+  assert.ok(rules.includes('function isValidManagerEmails(arr)'), 'isValidManagerEmails helper required');
+  assert.ok(rules.includes('function isValidPostHarvestLog(data, blockId)'), 'isValidPostHarvestLog helper required');
+  assert.ok(rules.includes("'managerEmails'"), 'managerEmails must be allowed in block updates');
+  assert.ok(rules.includes('match /post_harvest_logs/{logId}'), 'post_harvest_logs subcollection rule required');
+  assert.ok(rules.includes('dailyDryingLogs.size() <= 60'), 'dailyDryingLogs bounded size check required');
+
+  const cashStart = rules.indexOf('match /cashbook_entries/{entryId}');
+  assert.ok(cashStart > 0, 'cashbook_entries rule block must exist');
+  const cashEnd = rules.indexOf('match /field_logs/', cashStart);
+  const cashBlock = rules.slice(cashStart, cashEnd > cashStart ? cashEnd : cashStart + 600);
+  assert.ok(!cashBlock.includes('isBlockManager'), 'cashbook_entries MUST NOT grant access to mandor / block managers');
+  assert.ok(cashBlock.includes('isBlockOwner(blockId)'), 'cashbook_entries must stay restricted to owner/admin');
+});
+

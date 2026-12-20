@@ -8,6 +8,7 @@ import type {
   FieldLog,
   HarvestLog,
   HotspotTree,
+  PostHarvestLog,
   UserProfile,
 } from '../types/coffee';
 
@@ -402,3 +403,54 @@ export const DEMO_DUES_RECORDS: CoopDueRecord[] = [
     paidAt: `2026-${String(i + 1).padStart(2, '0')}-09`,
   })),
 ];
+
+export const DEMO_POST_HARVEST_LOGS: PostHarvestLog[] = [
+  {
+    id: 'ph-1',
+    ownerUid: DEMO_USER_UID,
+    blockId: 'block-gayo-s795',
+    batchCode: 'BP-2026-01',
+    linkedHarvestId: 'harv-1',
+    startDate: '2026-06-14',
+    processMethod: 'full_washed',
+    fermentationMethod: 'basah_18_24j',
+    fermentationHours: 20,
+    initialWetKg: 980,
+    initialMoisturePercent: 52,
+    dailyDryingLogs: [
+      { date: '2026-06-16', moisturePercent: 41.5, note: 'Cerah penuh, balik tiap 2 jam' },
+      { date: '2026-06-19', moisturePercent: 28.0, note: 'Berawan sore, tutup terpal jam 16.00' },
+      { date: '2026-06-22', moisturePercent: 18.6, note: 'Angin pegunungan cukup kencang' },
+      { date: '2026-06-25', moisturePercent: 12.4, note: 'Stabil lolos SNI ≤12,5%' },
+    ],
+    finalParchmentKg: 494.5,
+    storedGreenBeanKg: 389.6,
+    afterStorageGreenBeanKg: 386.1,
+    storageDays: 45,
+    storageTempC: 21,
+    storageHumidityPct: 62,
+    status: 'completed',
+    notes: 'Disimpan dalam karung GrainPro lapis goni, susut simpan sangat rendah.',
+  },
+  {
+    id: 'ph-2',
+    ownerUid: DEMO_USER_UID,
+    blockId: 'block-gayo-s795',
+    batchCode: 'BP-2026-02',
+    linkedHarvestId: 'harv-2',
+    startDate: '2026-12-10',
+    processMethod: 'honey',
+    fermentationMethod: 'honey_mucilage',
+    fermentationHours: 12,
+    initialWetKg: 620,
+    initialMoisturePercent: 48,
+    dailyDryingLogs: [
+      { date: '2026-12-12', moisturePercent: 39.2, note: 'Lapisan lendir tipis merata di para-para' },
+      { date: '2026-12-15', moisturePercent: 29.5, note: 'Gerimis sore, tutup plastik UV' },
+      { date: '2026-12-18', moisturePercent: 21.4, note: 'Cerah siang, lanjut jemur bertahap' },
+    ],
+    status: 'drying',
+    notes: 'Target siap simpan pada kadar air 12,0–12,5%.',
+  },
+];
+

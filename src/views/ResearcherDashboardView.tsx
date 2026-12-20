@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CheckCheck,
   CheckCircle2,
-  Download,
+  FileDown,
+  FileSpreadsheet,
   Megaphone,
   Pencil,
   Plus,
-  Printer,
   RefreshCw,
   Save,
   Search,
@@ -18,19 +19,27 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PdfApprovalModal } from '../components/PdfApprovalModal';
 import { SelectWithManual } from '../components/SelectWithManual';
 import {
   MONTH_FULL_ID,
-  buildDuesCsv,
   buildResearchBenchmark,
-  buildResearchBenchmarkCsv,
   evaluateMemberDues,
   validateAnnouncementInput,
   validateCoopSettingsInput,
+  validateDueNote,
 } from '../domain/coopAnalyticsEngine';
+import { buildResearcherPdfModel, type ReportApprovalOptions } from '../domain/pdfReportData';
+import {
+  buildResearchDatasetCsv,
+  buildResearchDatasetRows,
+  buildResearchDatasetXlsxSheets,
+} from '../domain/researchDatasetEngine';
+import { generateResearcherReportPdf } from '../lib/pdfGenerator';
 import { getCultivarById } from '../domain/coffeeCultivars';
 import { canManageMemberRole } from '../domain/researcherAccess';
 import { downloadTextFile, formatIdr, formatNumber } from '../utils/formatters';
+import { buildBenchmarkXlsxSheets, buildDuesXlsxSheet, downloadXlsxWorkbook } from '../utils/xlsxExport';
 import { parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CashbookEntry,
@@ -39,11 +48,24 @@ import type {
   CoopAnnouncement,
   CoopDueRecord,
   CoopSettings,
+  FertilizationLog,
   FieldLog,
   HarvestLog,
+  PostHarvestLog,
   UserProfile,
   UserRole,
 } from '../types/coffee';
+
+export interface SyncedResearchSnapshot {
+  coopSettings: CoopSettings;
+  members: UserProfile[];
+  blocks: CoffeeBlock[];
+  harvestsByBlock: Record<string, HarvestLog[]>;
+  cashbookByBlock: Record<string, CashbookEntry[]>;
+  fieldLogsByBlock: Record<string, FieldLog[]>;
+  dues: CoopDueRecord[];
+  announcements: CoopAnnouncement[];
+}
 
 interface ResearcherDashboardViewProps {
   currentUserUid: string;
@@ -53,13 +75,28 @@ interface ResearcherDashboardViewProps {
   harvestsByBlock: Record<string, HarvestLog[]>;
   cashbookByBlock: Record<string, CashbookEntry[]>;
   fieldLogsByBlock: Record<string, FieldLog[]>;
+  fertilizationsByBlock?: Record<string, FertilizationLog[]>;
+  postHarvestLogsByBlock?: Record<string, PostHarvestLog[]>;
   dues: CoopDueRecord[];
   announcements: CoopAnnouncement[];
   researchDataLoading?: boolean;
   onRefreshResearchData?: () => void;
+  onSyncResearchForPdf?: () => Promise<SyncedResearchSnapshot | null>;
+  onSyncResearchForDataset?: () => Promise<{
+    fertilizationsByBlock: Record<string, FertilizationLog[]>;
+    postHarvestLogsByBlock: Record<string, PostHarvestLog[]>;
+  } | null>;
   onApproveMember: (uid: string, status: UserProfile['approvalStatus'], rejectionReason?: string) => Promise<void>;
   onChangeMemberRole?: (member: UserProfile, nextRole: UserRole) => Promise<void>;
   onToggleDueCell: (memberUid: string, year: number, month: number, nextPaid: boolean) => Promise<void>;
+  onSaveDueRecord?: (
+    memberUid: string,
+    year: number,
+    month: number,
+    status: CoopDueRecord['status'],
+    note?: string
+  ) => Promise<void>;
+  onBulkMarkDuesPaid?: (memberUid: string, year: number) => Promise<void>;
   onSaveAnnouncement: (ann: CoopAnnouncement, isNew: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
   onSaveCoopSettings?: (settings: CoopSettings) => Promise<void>;
@@ -74,13 +111,19 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   harvestsByBlock,
   cashbookByBlock,
   fieldLogsByBlock,
+  fertilizationsByBlock = {},
+  postHarvestLogsByBlock = {},
   dues,
   announcements,
   researchDataLoading = false,
   onRefreshResearchData,
+  onSyncResearchForPdf,
+  onSyncResearchForDataset,
   onApproveMember,
   onChangeMemberRole,
   onToggleDueCell,
+  onSaveDueRecord,
+  onBulkMarkDuesPaid,
   onSaveAnnouncement,
   onDeleteAnnouncement,
   onSaveCoopSettings,
@@ -155,17 +198,37 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // Due cell edit modal (status: paid / unpaid / waived + note)
+  const [editingDue, setEditingDue] = useState<{
+    memberUid: string;
+    memberName: string;
+    year: number;
+    month: number;
+    monthLabel: string;
+    status: CoopDueRecord['status'];
+    note: string;
+  } | null>(null);
+  const [dueEditError, setDueEditError] = useState<string | null>(null);
+  const [savingDueEdit, setSavingDueEdit] = useState(false);
+  const [bulkMarkingUid, setBulkMarkingUid] = useState<string | null>(null);
+
+  // PDF Report & Optional Approval Modal
+  const [showPdfApproval, setShowPdfApproval] = useState(false);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [exportingDataset, setExportingDataset] = useState(false);
+
   useEffect(() => {
-    if (!showAnnModal && !showSettingsModal) return;
+    if (!showAnnModal && !showSettingsModal && !editingDue) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (!savingAnn) setShowAnnModal(false);
         if (!savingSettings) setShowSettingsModal(false);
+        if (!savingDueEdit) setEditingDue(null);
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [showAnnModal, showSettingsModal, savingAnn, savingSettings]);
+  }, [showAnnModal, showSettingsModal, editingDue, savingAnn, savingSettings, savingDueEdit]);
 
   const targetGroupOptions = useMemo(() => {
     const groups = new Set<string>(['Semua Poktan']);
@@ -318,10 +381,36 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
 
   const displayedBenchmarkRows = showAllBenchmark ? searchedBenchmarkRows : searchedBenchmarkRows.slice(0, 8);
 
-  const handleExportBenchmarkCsv = () => {
-    const csv = buildResearchBenchmarkCsv(searchedBenchmarkRows);
+  const handleExportBenchmarkXlsx = () => {
+    const sheets = buildBenchmarkXlsxSheets(searchedBenchmarkRows, benchmark.treatmentSummary);
     const suffix = benchmarkYear === 'all' ? 'semua_tahun' : String(benchmarkYear);
-    downloadTextFile(`benchmark_riset_kopi_${suffix}.csv`, csv, 'text/csv;charset=utf-8');
+    downloadXlsxWorkbook(`benchmark_riset_kopi_${suffix}.xlsx`, sheets);
+  };
+
+  const handleExportResearchDataset = async (format: 'xlsx' | 'csv') => {
+    setExportingDataset(true);
+    try {
+      const extras = onSyncResearchForDataset ? await onSyncResearchForDataset() : null;
+      const rows = buildResearchDatasetRows({
+        blocks: filteredBlocks,
+        fertilizationsByBlock: extras?.fertilizationsByBlock || fertilizationsByBlock,
+        harvestsByBlock,
+        cashbookByBlock,
+        fieldLogsByBlock,
+        postHarvestLogsByBlock: extras?.postHarvestLogsByBlock || postHarvestLogsByBlock,
+        yearFilter: benchmarkYear,
+      });
+      const suffix = benchmarkYear === 'all' ? 'semua_tahun' : String(benchmarkYear);
+      if (format === 'xlsx') {
+        const sheets = buildResearchDatasetXlsxSheets(rows);
+        downloadXlsxWorkbook(`dataset_riset_kopi_${suffix}.xlsx`, sheets);
+      } else {
+        const csv = buildResearchDatasetCsv(rows);
+        downloadTextFile(`dataset_riset_kopi_spss_r_${suffix}.csv`, csv, 'text/csv;charset=utf-8');
+      }
+    } finally {
+      setExportingDataset(false);
+    }
   };
 
   const handleConfirmAdminAction = async () => {
@@ -438,41 +527,117 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
     }
   };
 
+  const handleDownloadResearchPdf = async (approval: ReportApprovalOptions) => {
+    setGeneratingPdf(true);
+    try {
+      const synced = onSyncResearchForPdf ? await onSyncResearchForPdf() : null;
+      const src = synced || {
+        coopSettings,
+        members,
+        blocks,
+        harvestsByBlock,
+        cashbookByBlock,
+        fieldLogsByBlock,
+        dues,
+        announcements,
+      };
+      const model = buildResearcherPdfModel({
+        ...src,
+        benchmarkYear,
+        speciesFilter,
+        duesYear,
+        currentYear,
+        currentMonth,
+      });
+      await generateResearcherReportPdf(model, approval);
+      setShowPdfApproval(false);
+    } finally {
+      setGeneratingPdf(false);
+    }
+  };
+
+  const handleSaveDueEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDue) return;
+    setDueEditError(null);
+    const check = validateDueNote(editingDue.note);
+    if (!check.ok) {
+      setDueEditError(check.error || 'Catatan iuran tidak valid.');
+      return;
+    }
+    setSavingDueEdit(true);
+    try {
+      if (onSaveDueRecord) {
+        await onSaveDueRecord(
+          editingDue.memberUid,
+          editingDue.year,
+          editingDue.month,
+          editingDue.status,
+          check.sanitized
+        );
+      } else {
+        await onToggleDueCell(editingDue.memberUid, editingDue.year, editingDue.month, editingDue.status === 'paid');
+      }
+      setEditingDue(null);
+    } catch (err) {
+      setDueEditError(err instanceof Error ? err.message : 'Gagal menyimpan status iuran.');
+    } finally {
+      setSavingDueEdit(false);
+    }
+  };
+
+  const handleBulkMarkPaid = async (memberUid: string) => {
+    if (!onBulkMarkDuesPaid) return;
+    setBulkMarkingUid(memberUid);
+    try {
+      await onBulkMarkDuesPaid(memberUid, duesYear);
+    } finally {
+      setBulkMarkingUid(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+      <div className="flex flex-col gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white leading-tight">
             Dasbor Monitoring Penelitian &amp; Pengurus Koperasi
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Persetujuan anggota · Matriks iuran kas multi-tahun · Benchmark lintas petani &amp; perlakuan riset
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 no-print">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full no-print">
           {onRefreshResearchData && (
             <button
               type="button"
               onClick={onRefreshResearchData}
               disabled={researchDataLoading}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 flex items-center gap-1.5"
+              aria-label="Muat Ulang Data Riset"
+              className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${researchDataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              {researchDataLoading ? 'Memuat data blok...' : 'Muat Ulang Data Riset'}
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${researchDataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>
+                {researchDataLoading ? 'Memuat...' : (
+                  <>
+                    Muat Ulang<span className="hidden md:inline"> Data Riset</span>
+                  </>
+                )}
+              </span>
             </button>
           )}
           <button
             type="button"
-            onClick={() => window.print()}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+            onClick={() => setShowPdfApproval(true)}
+            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#1B4332]/40 dark:border-emerald-700 text-[#1B4332] dark:text-emerald-300 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-            Cetak Laporan Riset
+            <FileDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            Unduh PDF Riset
           </button>
           <button
             type="button"
             onClick={() => {
-              const csv = buildDuesCsv(
+              const sheet = buildDuesXlsxSheet(
                 members,
                 dues,
                 duesYear,
@@ -480,29 +645,35 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                 currentYear,
                 currentMonth
               );
-              downloadTextFile(`buku_iuran_${duesYear}.csv`, csv, 'text/csv;charset=utf-8');
+              downloadXlsxWorkbook(`buku_iuran_${duesYear}.xlsx`, [sheet]);
             }}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+            aria-label={`Excel Iuran ${duesYear} (.xlsx)`}
+            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Unduh Iuran {duesYear} (.CSV)
+            <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              <span className="hidden sm:inline">Excel </span>Iuran {duesYear} (.xlsx)
+            </span>
           </button>
           {onSaveCoopSettings && (
             <button
               type="button"
               onClick={openCoopSettingsModal}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+              aria-label="Pengaturan Koperasi"
+              className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
-              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
-              Pengaturan Koperasi
+              <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Pengaturan<span className="hidden md:inline"> Koperasi</span>
+              </span>
             </button>
           )}
           <button
             type="button"
             onClick={openNewAnnModal}
-            className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] flex items-center gap-1.5"
+            className="col-span-2 sm:col-auto sm:ml-auto min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Buat Pengumuman Baru
           </button>
         </div>
@@ -708,7 +879,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
               Matriks Iuran Kas Bulanan (Jan–Des {duesYear})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Ketuk sel bulan untuk menandai Lunas / Belum Lunas ({farmerDuesRows.length} anggota ditampilkan).
+              Ketuk sel bulan untuk ubah status (<strong>✓ Lunas</strong> / <strong>B Dibebaskan</strong> / <strong>! Belum</strong>) &amp; catatan ({farmerDuesRows.length} anggota ditampilkan).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 no-print">
@@ -782,27 +953,80 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                         <span className="ml-1.5 text-[10px] font-bold text-red-600 dark:text-red-400">(Dibekukan)</span>
                       )}
                     </td>
-                    {evalRes.cells.map((cell) => (
-                      <td key={cell.month} className="py-1.5 px-0.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => void onToggleDueCell(m.uid, duesYear, cell.month, cell.state !== 'paid')}
-                          aria-label={`${m.fullName || m.displayName} ${cell.monthFullLabel} ${duesYear}: ${cell.state}`}
-                          className={`w-8 h-7 rounded font-mono font-bold transition-colors ${
-                            cell.state === 'paid'
-                              ? 'bg-emerald-600 text-white'
-                              : cell.state === 'overdue'
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                                : 'bg-slate-100 text-slate-400 dark:bg-slate-800'
-                          }`}
-                        >
-                          {cell.state === 'paid' ? '✓' : cell.state === 'overdue' ? '!' : '·'}
-                        </button>
-                      </td>
-                    ))}
+                    {evalRes.cells.map((cell) => {
+                      const hasNote = Boolean(cell.note && cell.note.trim().length > 0);
+                      return (
+                        <td key={cell.month} className="py-1.5 px-0.5 text-center">
+                          <button
+                            type="button"
+                            title={
+                              hasNote
+                                ? `${cell.monthFullLabel} ${duesYear}: ${cell.note}`
+                                : `${cell.monthFullLabel} ${duesYear}: ${
+                                    cell.state === 'paid'
+                                      ? 'Lunas'
+                                      : cell.state === 'waived'
+                                        ? 'Dibebaskan'
+                                        : cell.state === 'overdue'
+                                          ? 'Nunggak / Belum Lunas'
+                                          : 'Belum Jatuh Tempo'
+                                  }`
+                            }
+                            onClick={() => {
+                              setDueEditError(null);
+                              setEditingDue({
+                                memberUid: m.uid,
+                                memberName: m.fullName || m.displayName || m.email,
+                                year: duesYear,
+                                month: cell.month,
+                                monthLabel: cell.monthFullLabel,
+                                status: cell.status,
+                                note: cell.note || '',
+                              });
+                            }}
+                            aria-label={`${m.fullName || m.displayName} ${cell.monthFullLabel} ${duesYear}: ${cell.state}${hasNote ? ' (bercatatan)' : ''}`}
+                            className={`relative w-8 h-7 rounded font-mono font-bold transition-colors ${
+                              cell.state === 'paid'
+                                ? 'bg-emerald-600 text-white'
+                                : cell.state === 'waived'
+                                  ? 'bg-sky-600 text-white'
+                                  : cell.state === 'overdue'
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-slate-100 text-slate-400 dark:bg-slate-800'
+                            }`}
+                          >
+                            {cell.state === 'paid'
+                              ? '✓'
+                              : cell.state === 'waived'
+                                ? 'B'
+                                : cell.state === 'overdue'
+                                  ? '!'
+                                  : '·'}
+                            {hasNote && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-indigo-500 ring-1 ring-white dark:ring-slate-900"
+                              />
+                            )}
+                          </button>
+                        </td>
+                      );
+                    })}
                     <td className="py-2 pl-2 pr-3 text-right font-mono tabular-nums font-bold whitespace-nowrap sticky right-0 bg-white dark:bg-slate-900 z-10">
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex items-center justify-end gap-1.5">
                         <span>{formatIdr(evalRes.totalPaidYearIdr)}</span>
+                        {onBulkMarkDuesPaid && evalRes.settledMonthsCount < 12 && (
+                          <button
+                            type="button"
+                            disabled={bulkMarkingUid === m.uid}
+                            onClick={() => void handleBulkMarkPaid(m.uid)}
+                            title={`Tandai seluruh bulan ${duesYear} menjadi Lunas`}
+                            className="px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 font-sans text-[10px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50 inline-flex items-center gap-0.5"
+                          >
+                            <CheckCheck className="w-3 h-3" aria-hidden="true" />
+                            {bulkMarkingUid === m.uid ? '...' : 'Lunas 1 Thn'}
+                          </button>
+                        )}
                         {m.approvalStatus === 'suspended' ? (
                           <button
                             type="button"
@@ -884,12 +1108,30 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
             </select>
             <button
               type="button"
-              onClick={handleExportBenchmarkCsv}
+              onClick={handleExportBenchmarkXlsx}
               disabled={searchedBenchmarkRows.length === 0}
               className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh CSV Benchmark
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Excel Benchmark (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportResearchDataset('xlsx')}
+              disabled={exportingDataset || filteredBlocks.length === 0}
+              className="min-h-[36px] px-3 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-950/50 flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              {exportingDataset ? 'Menyiapkan...' : 'Dataset Riset (.xlsx)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportResearchDataset('csv')}
+              disabled={exportingDataset || filteredBlocks.length === 0}
+              className="min-h-[36px] px-3 py-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-950/50 flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+              SPSS / R (.csv)
             </button>
           </div>
         </div>
@@ -1310,7 +1552,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                 </div>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Perubahan berlaku sebagai acuan iuran dan nama koperasi pada dasbor anggota serta ekspor CSV iuran.
+                Perubahan berlaku sebagai acuan iuran dan nama koperasi pada dasbor anggota serta ekspor Excel (.xlsx) iuran.
               </p>
             </div>
 
@@ -1364,6 +1606,118 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
           if (!executingAction) setPendingAction(null);
         }}
         onConfirm={() => void handleConfirmAdminAction()}
+      />
+
+      {editingDue && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="due-edit-title"
+          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/55 p-3 sm:p-4 overflow-y-auto"
+          onClick={() => {
+            if (!savingDueEdit) setEditingDue(null);
+          }}
+        >
+          <form
+            onSubmit={handleSaveDueEditSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md my-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden"
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h3 id="due-edit-title" className="text-base font-bold text-slate-900 dark:text-white">
+                  Edit Status Iuran Kas
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {editingDue.memberName} · {editingDue.monthLabel} {editingDue.year}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingDueEdit}
+                onClick={() => setEditingDue(null)}
+                aria-label="Tutup edit status iuran"
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-5 space-y-3 text-xs">
+              {dueEditError && (
+                <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30 text-red-700 dark:text-red-300">
+                  {dueEditError}
+                </div>
+              )}
+              <div>
+                <label htmlFor="due-status-select" className="block font-semibold mb-1">
+                  Status Pembayaran
+                </label>
+                <select
+                  id="due-status-select"
+                  value={editingDue.status}
+                  onChange={(e) =>
+                    setEditingDue((prev) =>
+                      prev ? { ...prev, status: e.target.value as CoopDueRecord['status'] } : prev
+                    )
+                  }
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                >
+                  <option value="paid">Lunas (Paid)</option>
+                  <option value="unpaid">Belum Lunas (Unpaid)</option>
+                  <option value="waived">Dibebaskan (Waived)</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="due-note-input" className="block font-semibold mb-1">
+                  Catatan (Opsional, maks 300 karakter)
+                </label>
+                <textarea
+                  id="due-note-input"
+                  rows={3}
+                  maxLength={300}
+                  value={editingDue.note}
+                  onChange={(e) =>
+                    setEditingDue((prev) => (prev ? { ...prev, note: e.target.value } : prev))
+                  }
+                  placeholder="Contoh: Dibebaskan karena gagal panen / bayar via transfer BRI"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+                <p className="text-[11px] text-slate-400 text-right mt-0.5 font-mono">
+                  {editingDue.note.length}/300
+                </p>
+              </div>
+            </div>
+            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 bg-slate-50/70 dark:bg-slate-950/40">
+              <button
+                type="button"
+                disabled={savingDueEdit}
+                onClick={() => setEditingDue(null)}
+                className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingDueEdit}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] disabled:opacity-60"
+              >
+                {savingDueEdit ? 'Menyimpan...' : 'Simpan Status'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <PdfApprovalModal
+        open={showPdfApproval}
+        reportTitle="Laporan Monitoring Riset & Koperasi"
+        reportSubtitle={`${coopSettings.coopName} · Iuran ${duesYear}`}
+        busy={generatingPdf}
+        busyLabel="Sinkronisasi & membuat PDF..."
+        onCancel={() => {
+          if (!generatingPdf) setShowPdfApproval(false);
+        }}
+        onDownload={(approval: ReportApprovalOptions) => void handleDownloadResearchPdf(approval)}
       />
     </div>
   );

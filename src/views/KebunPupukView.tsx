@@ -7,15 +7,19 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Download,
+  Copy,
+  FileSpreadsheet,
   FlaskConical,
   Pencil,
   Plus,
   Save,
+  Search,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { MandorAccessModal } from '../components/MandorAccessModal';
 import { SelectWithManual } from '../components/SelectWithManual';
 import {
   KIOSK_PRODUCTS,
@@ -27,7 +31,8 @@ import {
   inferKioskKeyFromFertilizerName,
 } from '../domain/fertilizerEngine';
 import { assessElevationSuitability, getCultivarById } from '../domain/coffeeCultivars';
-import { downloadTextFile, escapeCsvCell, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { buildFertilizationXlsxSheet, downloadXlsxWorkbook, sanitizeFilenamePart } from '../utils/xlsxExport';
 import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CoffeeBlock,
@@ -48,6 +53,7 @@ interface KebunPupukViewProps {
   onSaveFertilization: (log: FertilizationLog, isNew: boolean) => Promise<void>;
   onDeleteFertilization: (logId: string) => Promise<void>;
   onToggleArchiveBlock?: (block: CoffeeBlock, nextArchived: boolean) => Promise<void>;
+  isMandorView?: boolean;
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -77,9 +83,11 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
   onSaveFertilization,
   onDeleteFertilization,
   onToggleArchiveBlock,
+  isMandorView = false,
 }) => {
   const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
   const [archivingBlock, setArchivingBlock] = useState(false);
+  const [showMandorModal, setShowMandorModal] = useState(false);
   const currentYear = new Date().getFullYear();
   const availableFertYears = useMemo(() => {
     const years = new Set<number>();
@@ -117,6 +125,8 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
   const [showAllKioskPrices, setShowAllKioskPrices] = useState(false);
   const [isConverterOpen, setIsConverterOpen] = useState(false);
   const [isKioskPricesOpen, setIsKioskPricesOpen] = useState(false);
+  const [fertSearch, setFertSearch] = useState('');
+  const [copiedPlan, setCopiedPlan] = useState(false);
 
   const buildKioskDrafts = (pricesMap: KioskPricesMap): Record<string, string> => {
     const drafts: Record<string, string> = {};
@@ -255,37 +265,64 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
       );
 
   const filteredFertilizations = useMemo(() => {
+    const q = fertSearch.trim().toLowerCase();
     const list =
       fertYearFilter === 'all'
         ? fertilizations
         : fertilizations.filter((f) => f.date.startsWith(`${fertYearFilter}-`));
-    return [...list].sort((a, b) => b.date.localeCompare(a.date));
-  }, [fertilizations, fertYearFilter]);
+    const searched = !q
+      ? list
+      : list.filter((f) => {
+          const stageLabel = STAGE_LABELS[f.stageCode] || f.stageCode;
+          return `${f.fertilizerType} ${f.brandName || ''} ${stageLabel} ${f.notes || ''}`
+            .toLowerCase()
+            .includes(q);
+        });
+    return [...searched].sort((a, b) => b.date.localeCompare(a.date));
+  }, [fertilizations, fertYearFilter, fertSearch]);
 
   const realizedTotalKg = filteredFertilizations.reduce((s, f) => s + f.totalKg, 0);
 
-  const handleExportFertCsv = () => {
-    const header = ['Tanggal', 'Tahap', 'Jenis Pupuk', 'Merek', 'Jumlah (kg)', 'Biaya (Rp)', 'Catatan'];
+  const handleExportFertXlsx = () => {
+    const sheet = buildFertilizationXlsxSheet(block.blockName, filteredFertilizations, STAGE_LABELS);
+    const suffix = fertYearFilter === 'all' ? 'semua_tahun' : String(fertYearFilter);
+    downloadXlsxWorkbook(
+      `pemupukan_${sanitizeFilenamePart(block.blockName)}_${suffix}.xlsx`,
+      [sheet]
+    );
+  };
+
+  const handleCopySchedule = async () => {
     const lines = [
-      header.map((h) => escapeCsvCell(h)).join(','),
-      ...filteredFertilizations.map((log) =>
-        [
-          escapeCsvCell(log.date),
-          escapeCsvCell(STAGE_LABELS[log.stageCode] || log.stageCode),
-          escapeCsvCell(log.fertilizerType),
-          escapeCsvCell(log.brandName || ''),
-          String(log.totalKg),
-          String(log.totalCostIdr),
-          escapeCsvCell(log.notes || ''),
-        ].join(',')
+      `Jadwal Pemupukan Presisi — ${block.blockName} (${precisionYear})`,
+      `Luas: ${block.areaHa} ha · Populasi: ${block.treeCount} pohon`,
+      `Target Kimia Tahunan: ${formatNumber(precision.grandTotalChemicalKg, 1)} kg`,
+      '',
+      ...precision.stageBreakdown.map(
+        (st) =>
+          `${st.title} (${st.windowLabel})\n- Urea: ${st.ureaKg} kg | SP-36: ${st.sp36Kg} kg | KCl: ${st.kclKg} kg | Dolomit: ${st.dolomitKg} kg | Borate: ${st.borateKg} kg | Kompos: ${formatNumber(st.komposKg, 0)} kg`
       ),
     ];
-    const suffix = fertYearFilter === 'all' ? 'semua_tahun' : String(fertYearFilter);
-    downloadTextFile(
-      `pemupukan_${block.blockName.replace(/\s+/g, '_')}_${suffix}.csv`,
-      lines.join('\n'),
-      'text/csv;charset=utf-8'
-    );
+    const text = lines.join('\n');
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedPlan(true);
+      setTimeout(() => setCopiedPlan(false), 2000);
+    } catch {
+      setCopiedPlan(false);
+    }
   };
 
   const handleConfirmDeleteFert = async () => {
@@ -490,51 +527,82 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {onToggleArchiveBlock && (
-            <button
-              type="button"
-              disabled={archivingBlock}
-              onClick={() => {
-                if (block.isArchived) {
-                  setArchivingBlock(true);
-                  void onToggleArchiveBlock(block, false).finally(() => setArchivingBlock(false));
-                } else {
-                  setConfirmArchiveOpen(true);
-                }
-              }}
-              className="min-h-[40px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-1.5 disabled:opacity-60"
-            >
-              {block.isArchived ? (
-                <>
-                  <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
-                  Pulihkan Blok
-                </>
-              ) : (
-                <>
-                  <Archive className="w-3.5 h-3.5" aria-hidden="true" />
-                  Arsipkan
-                </>
+          {isMandorView ? (
+            <span className="min-h-[40px] px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              Mode Mandor · Profil Dikunci
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowMandorModal(true)}
+                className="min-h-[40px] px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 flex items-center gap-1.5"
+              >
+                <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                Kelola Mandor
+                {(block.managerEmails?.length || 0) > 0 && (
+                  <span className="rounded bg-emerald-100 dark:bg-emerald-900/60 px-1.5 py-0.5 text-[10px] font-bold">
+                    {block.managerEmails!.length}
+                  </span>
+                )}
+              </button>
+              {onToggleArchiveBlock && (
+                <button
+                  type="button"
+                  disabled={archivingBlock}
+                  onClick={() => {
+                    if (block.isArchived) {
+                      setArchivingBlock(true);
+                      void onToggleArchiveBlock(block, false).finally(() => setArchivingBlock(false));
+                    } else {
+                      setConfirmArchiveOpen(true);
+                    }
+                  }}
+                  className="min-h-[40px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {block.isArchived ? (
+                    <>
+                      <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
+                      Pulihkan Blok
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                      Arsipkan
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={onOpenEditBlockModal}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                Edit Profil Kebun
+              </button>
+              <button
+                type="button"
+                onClick={onOpenNewBlockModal}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-semibold hover:bg-[#143326] flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Daftarkan Blok Baru
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={onOpenEditBlockModal}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
-          >
-            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-            Edit Profil Kebun
-          </button>
-          <button
-            type="button"
-            onClick={onOpenNewBlockModal}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-semibold hover:bg-[#143326] flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Daftarkan Blok Baru
-          </button>
         </div>
       </div>
+
+      <MandorAccessModal
+        open={showMandorModal}
+        onClose={() => setShowMandorModal(false)}
+        block={block}
+        onUpdateManagerEmails={(emails) =>
+          onUpdateBlock({ ...block, managerEmails: emails })
+        }
+      />
 
       {block.isArchived && (
         <div
@@ -672,13 +740,32 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Matriks Rekomendasi Dosis Presisi ({precision.splitsPerYear}× Aplikasi / Tahun)
           </h2>
-          <button
-            type="button"
-            onClick={() => setMobileShowAllStages((v) => !v)}
-            className="md:hidden min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
-          >
-            {mobileShowAllStages ? 'Mode Per Tahap' : 'Lihat 3 Tahap'}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 no-print">
+            <button
+              type="button"
+              onClick={() => void handleCopySchedule()}
+              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1"
+            >
+              {copiedPlan ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  Tersalin
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  Salin Jadwal Pupuk
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileShowAllStages((v) => !v)}
+              className="md:hidden min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+            >
+              {mobileShowAllStages ? 'Mode Per Tahap' : 'Lihat 3 Tahap'}
+            </button>
+          </div>
         </div>
 
         {/* Mobile Compact View */}
@@ -1143,12 +1230,12 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
             </select>
             <button
               type="button"
-              onClick={handleExportFertCsv}
+              onClick={handleExportFertXlsx}
               disabled={filteredFertilizations.length === 0}
               className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh CSV Pupuk
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Excel Pupuk (.xlsx)
             </button>
             <button
               type="button"
@@ -1159,6 +1246,18 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
               Tambah Catatan Pupuk
             </button>
           </div>
+        </div>
+
+        <div className="relative no-print">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Cari riwayat pemupukan"
+            value={fertSearch}
+            onChange={(e) => setFertSearch(e.target.value)}
+            placeholder="Cari jenis pupuk, merek, tahap, atau catatan..."
+            className="w-full min-h-[36px] pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+          />
         </div>
 
         <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -1174,7 +1273,9 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {fertilizations.length === 0
               ? 'Belum ada catatan realisasi pemupukan pada blok ini.'
-              : `Belum ada catatan realisasi pemupukan pada tahun ${fertYearFilter}.`}
+              : fertSearch.trim()
+                ? `Tidak ada catatan pemupukan yang cocok dengan "${fertSearch.trim()}".`
+                : `Belum ada catatan realisasi pemupukan pada tahun ${fertYearFilter}.`}
           </p>
         ) : (
           <div className="overflow-x-auto max-h-[290px] overflow-y-auto">

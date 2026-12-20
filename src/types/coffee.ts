@@ -108,6 +108,7 @@ export interface CoffeeBlock {
   kioskPrices?: KioskPricesMap;
   hotspotRows?: number;
   hotspotCols?: number;
+  managerEmails?: string[];
   isArchived?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -188,6 +189,41 @@ export interface HotspotTree {
   optType: string;
   status: 'active' | 'handling' | 'resolved';
   severity: 'low' | 'medium' | 'high';
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type PostHarvestStatus = 'fermenting' | 'drying' | 'stored' | 'completed';
+
+export interface DailyDryingReading {
+  date: string; // YYYY-MM-DD
+  moisturePercent: number;
+  sunnyHours?: number;
+  rainMm?: number;
+  note?: string;
+}
+
+export interface PostHarvestLog {
+  id: string;
+  ownerUid: string;
+  blockId: string;
+  batchCode: string;
+  linkedHarvestId?: string;
+  startDate: string; // YYYY-MM-DD
+  processMethod: ProcessMethod;
+  fermentationMethod: 'basah_18_24j' | 'kering_anaerob' | 'honey_mucilage' | 'tanpa_fermentasi' | (string & {});
+  fermentationHours?: number;
+  initialWetKg: number;
+  initialMoisturePercent: number;
+  dailyDryingLogs: DailyDryingReading[];
+  finalParchmentKg?: number;
+  storedGreenBeanKg?: number;
+  afterStorageGreenBeanKg?: number;
+  storageDays?: number;
+  storageTempC?: number;
+  storageHumidityPct?: number;
+  status: PostHarvestStatus;
   notes?: string;
   createdAt?: unknown;
   updatedAt?: unknown;

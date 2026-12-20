@@ -35,6 +35,7 @@ const INTEGER_FIELDS = [
   'treeIndex',
   'year',
   'month',
+  'storageDays',
 ] as const;
 
 export function normalizeIntegerFields(payload: Record<string, unknown>): Record<string, unknown> {
@@ -58,6 +59,16 @@ export function buildBlockWritePayload(
   }
   if (cleaned.bmkgAdm4Label === '') {
     delete cleaned.bmkgAdm4Label;
+  }
+  if (Array.isArray(cleaned.managerEmails)) {
+    cleaned.managerEmails = Array.from(
+      new Set(
+        cleaned.managerEmails
+          .filter((x): x is string => typeof x === 'string')
+          .map((e) => e.trim().toLowerCase())
+          .filter((e) => e.length >= 5 && e.length <= 200)
+      )
+    ).slice(0, 10);
   }
 
   if (options.isNew) {

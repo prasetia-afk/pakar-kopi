@@ -53,6 +53,28 @@ service cloud.firestore {
         get(/databases/$(database)/documents/blocks/$(blockId)).data.ownerUid == request.auth.uid;
     }
 
+    function isBlockManager(blockId) {
+      return isApprovedMember() &&
+        exists(/databases/$(database)/documents/blocks/$(blockId)) &&
+        ('managerEmails' in get(/databases/$(database)/documents/blocks/$(blockId)).data) &&
+        (request.auth.token.email.lower() in get(/databases/$(database)/documents/blocks/$(blockId)).data.managerEmails);
+    }
+
+    function isValidManagerEmails(arr) {
+      return arr is list &&
+        arr.size() <= 10 &&
+        (arr.size() < 1 || (arr[0] is string && arr[0].size() >= 5 && arr[0].size() <= 200)) &&
+        (arr.size() < 2 || (arr[1] is string && arr[1].size() >= 5 && arr[1].size() <= 200)) &&
+        (arr.size() < 3 || (arr[2] is string && arr[2].size() >= 5 && arr[2].size() <= 200)) &&
+        (arr.size() < 4 || (arr[3] is string && arr[3].size() >= 5 && arr[3].size() <= 200)) &&
+        (arr.size() < 5 || (arr[4] is string && arr[4].size() >= 5 && arr[4].size() <= 200)) &&
+        (arr.size() < 6 || (arr[5] is string && arr[5].size() >= 5 && arr[5].size() <= 200)) &&
+        (arr.size() < 7 || (arr[6] is string && arr[6].size() >= 5 && arr[6].size() <= 200)) &&
+        (arr.size() < 8 || (arr[7] is string && arr[7].size() >= 5 && arr[7].size() <= 200)) &&
+        (arr.size() < 9 || (arr[8] is string && arr[8].size() >= 5 && arr[8].size() <= 200)) &&
+        (arr.size() < 10 || (arr[9] is string && arr[9].size() >= 5 && arr[9].size() <= 200));
+    }
+
     // --- Validation Blueprints ---
     function isValidAdmin(data) {
       return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
@@ -136,7 +158,7 @@ service cloud.firestore {
           'soilType', 'soilPh', 'topography', 'seedQuality', 'treatmentProgram',
           'latitude', 'longitude', 'bmkgAdm4Code', 'bmkgAdm4Label', 'weatherRegime',
           'leafN', 'leafP', 'leafK', 'leafMg', 'kioskPrices',
-          'hotspotRows', 'hotspotCols',
+          'hotspotRows', 'hotspotCols', 'managerEmails',
           'isArchived', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerUid) &&
@@ -177,6 +199,7 @@ service cloud.firestore {
             'dolomit', 'kieserite', 'borate', 'kompos'
           ])
         )) &&
+        (!('managerEmails' in data) || isValidManagerEmails(data.managerEmails)) &&
         (!('isArchived' in data) || data.isArchived is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -275,6 +298,43 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPostHarvestLog(data, blockId) {
+      return data.keys().hasAll([
+          'ownerUid', 'blockId', 'batchCode', 'startDate', 'processMethod',
+          'fermentationMethod', 'initialWetKg', 'initialMoisturePercent',
+          'dailyDryingLogs', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'blockId', 'batchCode', 'linkedHarvestId', 'startDate',
+          'processMethod', 'fermentationMethod', 'fermentationHours',
+          'initialWetKg', 'initialMoisturePercent', 'dailyDryingLogs',
+          'finalParchmentKg', 'storedGreenBeanKg', 'afterStorageGreenBeanKg',
+          'storageDays', 'storageTempC', 'storageHumidityPct', 'status',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.blockId == blockId &&
+        data.batchCode is string && data.batchCode.size() >= 2 && data.batchCode.size() <= 60 &&
+        (!('linkedHarvestId' in data) || (data.linkedHarvestId is string && data.linkedHarvestId.size() <= 128)) &&
+        data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 30 &&
+        data.processMethod is string && data.processMethod.size() >= 2 && data.processMethod.size() <= 60 &&
+        data.fermentationMethod is string && data.fermentationMethod.size() >= 2 && data.fermentationMethod.size() <= 60 &&
+        (!('fermentationHours' in data) || (data.fermentationHours is number && data.fermentationHours >= 0 && data.fermentationHours <= 720)) &&
+        data.initialWetKg is number && data.initialWetKg > 0 && data.initialWetKg <= 1000000 &&
+        data.initialMoisturePercent is number && data.initialMoisturePercent >= 5 && data.initialMoisturePercent <= 90 &&
+        data.dailyDryingLogs is list && data.dailyDryingLogs.size() <= 60 &&
+        (!('finalParchmentKg' in data) || (data.finalParchmentKg is number && data.finalParchmentKg >= 0 && data.finalParchmentKg <= 1000000)) &&
+        (!('storedGreenBeanKg' in data) || (data.storedGreenBeanKg is number && data.storedGreenBeanKg >= 0 && data.storedGreenBeanKg <= 1000000)) &&
+        (!('afterStorageGreenBeanKg' in data) || (data.afterStorageGreenBeanKg is number && data.afterStorageGreenBeanKg >= 0 && data.afterStorageGreenBeanKg <= 1000000)) &&
+        (!('storageDays' in data) || (data.storageDays is int && data.storageDays >= 0 && data.storageDays <= 3650)) &&
+        (!('storageTempC' in data) || (data.storageTempC is number && data.storageTempC >= -10 && data.storageTempC <= 70)) &&
+        (!('storageHumidityPct' in data) || (data.storageHumidityPct is number && data.storageHumidityPct >= 0 && data.storageHumidityPct <= 100)) &&
+        data.status in ['fermenting', 'drying', 'stored', 'completed'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     match /admins/{uid} {
@@ -357,8 +417,14 @@ service cloud.firestore {
     }
 
     match /blocks/{blockId} {
-      allow get: if isValidId(blockId) && (isAdmin() || (isApprovedMember() && existing().ownerUid == request.auth.uid));
-      allow list: if isAdmin() || (isApprovedMember() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(blockId) && (isAdmin() || (isApprovedMember() && (
+        existing().ownerUid == request.auth.uid ||
+        (('managerEmails' in existing()) && (request.auth.token.email.lower() in existing().managerEmails))
+      )));
+      allow list: if isAdmin() || (isApprovedMember() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (('managerEmails' in resource.data) && (request.auth.token.email.lower() in resource.data.managerEmails))
+      ));
       allow create: if isValidId(blockId) &&
         isApprovedMember() &&
         isValidCoffeeBlock(incoming()) &&
@@ -379,22 +445,22 @@ service cloud.firestore {
           'soilType', 'soilPh', 'topography', 'seedQuality', 'treatmentProgram',
           'latitude', 'longitude', 'bmkgAdm4Code', 'bmkgAdm4Label', 'weatherRegime',
           'leafN', 'leafP', 'leafK', 'leafMg', 'kioskPrices',
-          'hotspotRows', 'hotspotCols',
+          'hotspotRows', 'hotspotCols', 'managerEmails',
           'isArchived', 'updatedAt'
         ]);
       allow delete: if isValidId(blockId) && (isAdmin() || (isApprovedMember() && existing().ownerUid == request.auth.uid));
 
       match /fertilization_logs/{logId} {
-        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));
-        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId));
+        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
+        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
         allow create: if isValidId(blockId) && isValidId(logId) &&
           isApprovedMember() &&
-          (isAdmin() || (isBlockOwner(blockId) && incoming().ownerUid == request.auth.uid)) &&
+          (isAdmin() || ((isBlockOwner(blockId) || isBlockManager(blockId)) && incoming().ownerUid == request.auth.uid)) &&
           isValidFertilizationLog(incoming(), blockId) &&
           incoming().createdAt == request.time;
         allow update: if isValidId(blockId) && isValidId(logId) &&
           isApprovedMember() &&
-          (isAdmin() || isBlockOwner(blockId)) &&
+          (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid)) &&
           isValidFertilizationLog(incoming(), blockId) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().blockId == existing().blockId &&
@@ -402,20 +468,20 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'date', 'stageCode', 'fertilizerType', 'brandName', 'totalKg', 'sacks50kg', 'totalCostIdr', 'notes'
           ]);
-        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));
+        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid));
       }
 
       match /harvest_logs/{logId} {
-        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));
-        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId));
+        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
+        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
         allow create: if isValidId(blockId) && isValidId(logId) &&
           isApprovedMember() &&
-          (isAdmin() || (isBlockOwner(blockId) && incoming().ownerUid == request.auth.uid)) &&
+          (isAdmin() || ((isBlockOwner(blockId) || isBlockManager(blockId)) && incoming().ownerUid == request.auth.uid)) &&
           isValidHarvestLog(incoming(), blockId) &&
           incoming().createdAt == request.time;
         allow update: if isValidId(blockId) && isValidId(logId) &&
           isApprovedMember() &&
-          (isAdmin() || isBlockOwner(blockId)) &&
+          (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid)) &&
           isValidHarvestLog(incoming(), blockId) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().blockId == existing().blockId &&
@@ -425,7 +491,7 @@ service cloud.firestore {
             'moisturePercent', 'parchmentHsKg', 'greenBeanKg', 'pricePerKgIdr',
             'priceUnit', 'grossRevenueIdr', 'notes'
           ]);
-        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));
+        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid));
       }
 
       match /cashbook_entries/{entryId} {
@@ -450,16 +516,16 @@ service cloud.firestore {
       }
 
       match /field_logs/{logId} {
-        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));
-        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId));
+        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
+        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
         allow create: if isValidId(blockId) && isValidId(logId) &&
           isApprovedMember() &&
-          (isAdmin() || (isBlockOwner(blockId) && incoming().ownerUid == request.auth.uid)) &&
+          (isAdmin() || ((isBlockOwner(blockId) || isBlockManager(blockId)) && incoming().ownerUid == request.auth.uid)) &&
           isValidFieldLog(incoming(), blockId) &&
           incoming().createdAt == request.time;
         allow update: if isValidId(blockId) && isValidId(logId) &&
           isApprovedMember() &&
-          (isAdmin() || isBlockOwner(blockId)) &&
+          (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid)) &&
           isValidFieldLog(incoming(), blockId) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().blockId == existing().blockId &&
@@ -468,21 +534,21 @@ service cloud.firestore {
             'date', 'category', 'targetId', 'targetName', 'evidenceScore', 'gateTier',
             'severity', 'affectedTreesCount', 'actionTaken', 'recheckDate', 'status', 'notes'
           ]);
-        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId));
+        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid));
       }
 
       match /hotspot_trees/{treeId} {
-        allow get: if isValidId(blockId) && isValidId(treeId) && (isAdmin() || isBlockOwner(blockId));
-        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId));
+        allow get: if isValidId(blockId) && isValidId(treeId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
+        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
         allow create: if isValidId(blockId) && isValidId(treeId) &&
           isApprovedMember() &&
-          (isAdmin() || (isBlockOwner(blockId) && incoming().ownerUid == request.auth.uid)) &&
+          (isAdmin() || ((isBlockOwner(blockId) || isBlockManager(blockId)) && incoming().ownerUid == request.auth.uid)) &&
           isValidHotspotTree(incoming(), blockId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(blockId) && isValidId(treeId) &&
           isApprovedMember() &&
-          (isAdmin() || isBlockOwner(blockId)) &&
+          (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid)) &&
           isValidHotspotTree(incoming(), blockId) &&
           incoming().ownerUid == existing().ownerUid &&
           incoming().blockId == existing().blockId &&
@@ -491,7 +557,34 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'optType', 'status', 'severity', 'notes', 'updatedAt'
           ]);
-        allow delete: if isValidId(blockId) && isValidId(treeId) && (isAdmin() || isBlockOwner(blockId));
+        allow delete: if isValidId(blockId) && isValidId(treeId) && (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid));
+      }
+
+      match /post_harvest_logs/{logId} {
+        allow get: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
+        allow list: if isValidId(blockId) && (isAdmin() || isBlockOwner(blockId) || isBlockManager(blockId));
+        allow create: if isValidId(blockId) && isValidId(logId) &&
+          isApprovedMember() &&
+          (isAdmin() || ((isBlockOwner(blockId) || isBlockManager(blockId)) && incoming().ownerUid == request.auth.uid)) &&
+          isValidPostHarvestLog(incoming(), blockId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(blockId) && isValidId(logId) &&
+          isApprovedMember() &&
+          (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid)) &&
+          isValidPostHarvestLog(incoming(), blockId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().blockId == existing().blockId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'batchCode', 'linkedHarvestId', 'startDate', 'processMethod',
+            'fermentationMethod', 'fermentationHours', 'initialWetKg',
+            'initialMoisturePercent', 'dailyDryingLogs', 'finalParchmentKg',
+            'storedGreenBeanKg', 'afterStorageGreenBeanKg', 'storageDays',
+            'storageTempC', 'storageHumidityPct', 'status', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(blockId) && isValidId(logId) && (isAdmin() || isBlockOwner(blockId) || (isBlockManager(blockId) && existing().ownerUid == request.auth.uid));
       }
     }
   }

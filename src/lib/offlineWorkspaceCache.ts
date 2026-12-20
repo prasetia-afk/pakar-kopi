@@ -8,6 +8,7 @@ import type {
   FieldLog,
   HarvestLog,
   HotspotTree,
+  PostHarvestLog,
   UserProfile,
 } from '../types/coffee';
 import { sanitizeFirestorePayload } from './firestoreSanitize';
@@ -27,6 +28,7 @@ export interface CachedCloudWorkspace {
   cashbookByBlock: Record<string, CashbookEntry[]>;
   fieldLogsByBlock: Record<string, FieldLog[]>;
   hotspotsByBlock: Record<string, HotspotTree[]>;
+  postHarvestLogsByBlock?: Record<string, PostHarvestLog[]>;
   cachedAtIso: string;
   lastServerVerifiedAtIso: string;
 }

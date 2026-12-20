@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Droplets,
   Expand,
+  FileSpreadsheet,
   Grid3X3,
   Leaf,
   Loader2,
@@ -16,11 +17,13 @@ import {
   Pencil,
   Plus,
   Save,
+  Search,
   Settings2,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react';
+import coffeeCherryMacroImg from '../assets/images/coffee_cherry_macro_1797351341407.jpg';
 import {
   COFFEE_DEFICIENCIES,
   COFFEE_OPTS,
@@ -34,6 +37,7 @@ import { formatShortDate, todayIsoDate } from '../utils/formatters';
 import { prepareSymptomImageForUpload } from '../utils/imageUpload';
 import { sanitizeDecimalDraft, parseFlexibleDecimal } from '../utils/numberInput';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import { buildFieldLogXlsxSheet, downloadXlsxWorkbook, sanitizeFilenamePart } from '../utils/xlsxExport';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SelectWithManual } from '../components/SelectWithManual';
 import type {
@@ -113,6 +117,8 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   const [diagError, setDiagError] = useState<string | null>(null);
   const [showAllFieldLogs, setShowAllFieldLogs] = useState(false);
   const [fieldLogStatusFilter, setFieldLogStatusFilter] = useState<'all' | 'active' | 'resolved'>('all');
+  const [fieldLogSearch, setFieldLogSearch] = useState('');
+  const [expandedFieldLogId, setExpandedFieldLogId] = useState<string | null>(null);
   const [pendingDeleteItem, setPendingDeleteItem] = useState<{
     kind: 'hotspot' | 'fieldLog';
     id: string;
@@ -605,8 +611,18 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
       if (fieldLogStatusFilter === 'resolved') return log.status === 'resolved';
       return true;
     })
+    .filter((log) => {
+      const q = fieldLogSearch.trim().toLowerCase();
+      if (!q) return true;
+      return `${log.targetName} ${log.actionTaken || ''} ${log.notes || ''}`.toLowerCase().includes(q);
+    })
     .sort((a, b) => b.date.localeCompare(a.date));
   const displayedFieldLogs = showAllFieldLogs ? sortedFieldLogs : sortedFieldLogs.slice(0, 6);
+
+  const handleExportFieldLogXlsx = () => {
+    const sheet = buildFieldLogXlsxSheet(block.blockName, sortedFieldLogs);
+    downloadXlsxWorkbook(`field_log_${sanitizeFilenamePart(block.blockName)}.xlsx`, [sheet]);
+  };
 
   const handleConfirmDeleteItem = async () => {
     if (!pendingDeleteItem) return;
@@ -772,7 +788,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
               <div className="flex items-start gap-3">
                 {!macroImgError && (
                   <img
-                    src="/src/assets/images/coffee_cherry_macro_1797351341407.jpg"
+                    src={coffeeCherryMacroImg}
                     alt="Referensi visual daun dan buah kopi sehat"
                     referrerPolicy="no-referrer"
                     onError={() => setMacroImgError(true)}
@@ -1850,13 +1866,16 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         )}
       </div>
 
-      {/* Riwayat Field Log Blok (Bounded for Multi-Year Scale) */}
+      {/* Riwayat Field Log Blok (Compact & Bounded for Mobile) */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Riwayat Field Log Blok — {block.blockName} ({sortedFieldLogs.length} / {fieldLogs.length})
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-snug">
+            Riwayat Field Log Blok — {block.blockName}{' '}
+            <span className="font-mono font-normal text-xs text-slate-500 dark:text-slate-400">
+              ({sortedFieldLogs.length}/{fieldLogs.length})
+            </span>
           </h2>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5">
             {(
               [
                 { id: 'all', label: 'Semua' },
@@ -1872,7 +1891,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                   setFieldLogStatusFilter(opt.id);
                   setShowAllFieldLogs(false);
                 }}
-                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold ${
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-semibold text-center whitespace-nowrap ${
                   fieldLogStatusFilter === opt.id
                     ? 'border-[#1B4332] bg-[#1B4332] text-white dark:border-emerald-500 dark:bg-emerald-600'
                     : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -1881,70 +1900,136 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 {opt.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={handleExportFieldLogXlsx}
+              disabled={sortedFieldLogs.length === 0}
+              className={`min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 ${
+                sortedFieldLogs.length > 6 ? 'col-span-2 sm:col-auto' : 'col-span-3 sm:col-auto'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Excel (.xlsx)
+            </button>
             {sortedFieldLogs.length > 6 && (
               <button
                 type="button"
                 onClick={() => setShowAllFieldLogs((v) => !v)}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap col-span-1 sm:col-auto"
               >
-                {showAllFieldLogs ? 'Ringkas (6 Terbaru)' : `Lihat Semua (${sortedFieldLogs.length})`}
+                {showAllFieldLogs ? 'Ringkas' : `Semua (${sortedFieldLogs.length})`}
               </button>
             )}
           </div>
+        </div>
+        <div className="relative no-print">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Cari riwayat field log"
+            value={fieldLogSearch}
+            onChange={(e) => {
+              setFieldLogSearch(e.target.value);
+              setShowAllFieldLogs(false);
+            }}
+            placeholder="Cari target OPT/hara, tindakan, atau catatan..."
+            className="w-full min-h-[36px] pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+          />
         </div>
         {sortedFieldLogs.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {fieldLogs.length === 0
               ? 'Belum ada laporan pemeriksaan Dokter Kopi pada blok ini.'
-              : 'Tidak ada laporan Field Log pada filter status yang dipilih.'}
+              : fieldLogSearch.trim()
+                ? `Tidak ada laporan Field Log yang cocok dengan "${fieldLogSearch.trim()}".`
+                : 'Tidak ada laporan Field Log pada filter status yang dipilih.'}
           </p>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[290px] overflow-y-auto pr-1">
-            {displayedFieldLogs.map((log) => (
-              <div key={log.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="space-y-0.5 min-w-0 flex-1">
-                  <p className="font-bold text-slate-900 dark:text-white">
-                    {log.targetName}{' '}
-                    <span className="font-mono font-normal text-slate-500 dark:text-slate-400">
-                      · {formatShortDate(log.date)} · Bukti {log.evidenceScore}%
-                    </span>
-                  </p>
-                  <p className="text-slate-600 dark:text-slate-300">{log.actionTaken}</p>
-                  {log.notes && <p className="text-[11px] text-slate-500 dark:text-slate-400">{log.notes}</p>}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleFieldLogStatus(log)}
-                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 ${
-                      log.status === 'resolved'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                        : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    {log.status === 'resolved' ? 'Sudah Terkendali' : 'Tandai Sudah Dicek'}
-                  </button>
-                  {onDeleteFieldLog && (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[300px] overflow-y-auto pr-0.5">
+            {displayedFieldLogs.map((log) => {
+              const isExpanded = expandedFieldLogId === log.id;
+              return (
+                <div key={log.id} className="py-2 sm:py-2.5 text-xs space-y-1">
+                  <div className="flex items-start justify-between gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        setPendingDeleteItem({
-                          kind: 'fieldLog',
-                          id: log.id,
-                          title: 'Hapus Laporan Field Log?',
-                          description: `Laporan "${log.targetName}" (${formatShortDate(log.date)}) akan dihapus permanen dari riwayat pemeriksaan blok.`,
-                        })
-                      }
-                      aria-label={`Hapus laporan ${log.targetName}`}
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      onClick={() => setExpandedFieldLogId(isExpanded ? null : log.id)}
+                      aria-expanded={isExpanded}
+                      className="min-w-0 flex-1 text-left group"
                     >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <p className="font-bold text-slate-900 dark:text-white leading-tight truncate group-hover:text-[#1B4332] dark:group-hover:text-emerald-300">
+                        {log.targetName}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                        {formatShortDate(log.date)} · Bukti {log.evidenceScore}%
+                        {log.affectedTreesCount ? ` · ${log.affectedTreesCount} pohon` : ''}
+                      </p>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleFieldLogStatus(log)}
+                        aria-label={log.status === 'resolved' ? `Sudah terkendali: ${log.targetName}` : `Tandai sudah dicek: ${log.targetName}`}
+                        className={`min-h-[30px] sm:min-h-[34px] px-2 sm:px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-semibold flex items-center gap-1 whitespace-nowrap ${
+                          log.status === 'resolved'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {log.status === 'resolved' ? (
+                            <>
+                              <span className="hidden sm:inline">Sudah </span>Terkendali
+                            </>
+                          ) : (
+                            <>
+                              <span className="hidden sm:inline">Tandai Sudah Dicek</span>
+                              <span className="sm:hidden">Cek</span>
+                            </>
+                          )}
+                        </span>
+                      </button>
+                      {onDeleteFieldLog && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingDeleteItem({
+                              kind: 'fieldLog',
+                              id: log.id,
+                              title: 'Hapus Laporan Field Log?',
+                              description: `Laporan "${log.targetName}" (${formatShortDate(log.date)}) akan dihapus permanen dari riwayat pemeriksaan blok.`,
+                            })
+                          }
+                          aria-label={`Hapus laporan ${log.targetName}`}
+                          className="min-h-[30px] min-w-[30px] sm:min-h-[34px] sm:min-w-[34px] flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {(log.actionTaken || log.notes) && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedFieldLogId(isExpanded ? null : log.id)}
+                      className="block w-full text-left"
+                    >
+                      {log.actionTaken && (
+                        <p className={`text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-snug ${isExpanded ? '' : 'line-clamp-1 sm:line-clamp-2'}`}>
+                          {log.actionTaken}
+                        </p>
+                      )}
+                      {log.notes && (
+                        <p className={`text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5 ${isExpanded ? '' : 'hidden sm:block sm:line-clamp-1'}`}>
+                          {log.notes}
+                        </p>
+                      )}
                     </button>
                   )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

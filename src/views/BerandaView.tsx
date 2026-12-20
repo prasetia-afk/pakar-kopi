@@ -17,11 +17,17 @@ import {
   Sun,
   ThermometerSun,
 } from 'lucide-react';
+import heroPlantationImg from '../assets/images/coffee_hero_plantation_1797351340493.jpg';
 import { LocationPickerModal, type LocationPickerTab } from '../components/LocationPickerModal';
+import { SeasonCalendarCard } from '../components/SeasonCalendarCard';
 import { DualBarChart } from '../components/SimpleCharts';
 import { getCultivarById } from '../domain/coffeeCultivars';
 import { COFFEE_PHENOLOGY_STAGES } from '../domain/coffeeDoctorEngine';
-import { evaluateMemberDues } from '../domain/coopAnalyticsEngine';
+import {
+  buildUpcomingReminders,
+  evaluateMemberDues,
+  filterAnnouncementsForGroup,
+} from '../domain/coopAnalyticsEngine';
 import { calculatePrecisionCoffeeDose } from '../domain/fertilizerEngine';
 import {
   getAvailableFinancialYears,
@@ -49,6 +55,7 @@ import type {
 interface BerandaViewProps {
   block: CoffeeBlock;
   userUid: string;
+  userFarmerGroup?: string;
   detailMode: DetailMode;
   coopSettings: CoopSettings;
   announcements: CoopAnnouncement[];
@@ -61,11 +68,14 @@ interface BerandaViewProps {
   onQuickHarvest: () => void;
   onEditBlock: () => void;
   onUpdateBlock: (updated: CoffeeBlock) => Promise<void>;
+  onOpenPocketGuide?: () => void;
+  isMandorView?: boolean;
 }
 
 export const BerandaView: React.FC<BerandaViewProps> = ({
   block,
   userUid,
+  userFarmerGroup,
   detailMode,
   coopSettings,
   announcements,
@@ -78,10 +88,46 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
   onQuickHarvest,
   onEditBlock,
   onUpdateBlock,
+  onOpenPocketGuide,
+  isMandorView = false,
 }) => {
+  const readAnnStorageKey = `bpk_read_announcements_v1_${userUid || 'anon'}`;
   const [heroImgError, setHeroImgError] = useState(false);
   const [showAllAnn, setShowAllAnn] = useState(false);
+  const [showOtherGroupAnn, setShowOtherGroupAnn] = useState(false);
+  const [readAnnIds, setReadAnnIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(readAnnStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [showAllDuesMonths, setShowAllDuesMonths] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(readAnnStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setReadAnnIds(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      setReadAnnIds([]);
+    }
+  }, [readAnnStorageKey]);
+
+  const markAnnouncementsRead = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setReadAnnIds((prev) => {
+      const merged = Array.from(new Set([...prev, ...ids])).slice(-200);
+      try {
+        localStorage.setItem(readAnnStorageKey, JSON.stringify(merged));
+      } catch {
+        // ignore storage limit
+      }
+      return merged;
+    });
+  };
   const [weather, setWeather] = useState<WeatherSummary | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState<string | null>(null);
@@ -89,8 +135,10 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [pickerInitialTab, setPickerInitialTab] = useState<LocationPickerTab>('gps');
   const [pickerMapView, setPickerMapView] = useState<'osm' | 'google_sat'>('osm');
-  const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(true);
+  const [isQuickActionsOpen, setIsQuickActionsOpen] = useState(false);
   const [isWeatherOpen, setIsWeatherOpen] = useState(false);
+  const [isTonaseChartOpen, setIsTonaseChartOpen] = useState(false);
+  const [isCashChartOpen, setIsCashChartOpen] = useState(false);
 
   const openLocationModal = (tab: LocationPickerTab, mapView: 'osm' | 'google_sat' = 'osm') => {
     setPickerInitialTab(tab);
@@ -162,7 +210,31 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
   const activeFieldLogs = fieldLogs
     .filter((l) => l.status !== 'resolved')
     .sort((a, b) => b.date.localeCompare(a.date));
-  const displayedAnnouncements = showAllAnn ? announcements : announcements.slice(0, 2);
+
+  const upcomingReminders = useMemo(
+    () =>
+      buildUpcomingReminders({
+        fieldLogs,
+        duesEval,
+        coopSettings,
+        fertilizations,
+        now,
+      }),
+    [fieldLogs, duesEval, coopSettings, fertilizations, currentYear, currentMonth]
+  );
+
+  const memberGroupLabel = (userFarmerGroup || block.farmerGroup || '').trim();
+  const groupedAnnouncements = useMemo(
+    () => filterAnnouncementsForGroup(announcements, memberGroupLabel),
+    [announcements, memberGroupLabel]
+  );
+  const relevantAnnouncements = showOtherGroupAnn ? announcements : groupedAnnouncements.targeted;
+  const readSet = useMemo(() => new Set(readAnnIds), [readAnnIds]);
+  const unreadAnnCount = useMemo(
+    () => groupedAnnouncements.targeted.filter((a) => !readSet.has(a.id)).length,
+    [groupedAnnouncements.targeted, readSet]
+  );
+  const displayedAnnouncements = showAllAnn ? relevantAnnouncements : relevantAnnouncements.slice(0, 3);
   const weatherRegimeLabel =
     block.weatherRegime === 'hujan_lebat'
       ? 'Hujan Lebat (>120 mm)'
@@ -250,7 +322,7 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
       <section className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#1B4332] text-white">
         {!heroImgError && (
           <img
-            src="/src/assets/images/coffee_hero_plantation_1797351340493.jpg"
+            src={heroPlantationImg}
             alt="Hamparan kebun kopi arabika di bawah naungan pohon lamtoro"
             referrerPolicy="no-referrer"
             onError={() => setHeroImgError(true)}
@@ -279,13 +351,24 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
               <Plus className="w-4 h-4" aria-hidden="true" />
               Catat Panen Cepat (&lt;30 Detik)
             </button>
-            <button
-              type="button"
-              onClick={onEditBlock}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/40 text-white text-xs sm:text-sm font-semibold hover:bg-white/10 transition-colors whitespace-nowrap"
-            >
-              Profil Blok
-            </button>
+            {onOpenPocketGuide && (
+              <button
+                type="button"
+                onClick={onOpenPocketGuide}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/40 text-white text-xs sm:text-sm font-semibold hover:bg-white/10 transition-colors whitespace-nowrap"
+              >
+                Panduan Saku Offline
+              </button>
+            )}
+            {!isMandorView && (
+              <button
+                type="button"
+                onClick={onEditBlock}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-white/40 text-white text-xs sm:text-sm font-semibold hover:bg-white/10 transition-colors whitespace-nowrap"
+              >
+                Profil Blok
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -344,19 +427,33 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
-            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Keuntungan Bersih</p>
-            <p
-              className={`text-base sm:text-xl font-extrabold font-mono tabular-nums ${
-                financials.netProfitIdr >= 0
-                  ? 'text-emerald-700 dark:text-emerald-300'
-                  : 'text-red-600 dark:text-red-400'
-              }`}
-            >
-              {formatIdr(financials.netProfitIdr)}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              HPP: {formatIdr(financials.hppPerKgGreenBean)} / kg GB
-            </p>
+            {isMandorView ? (
+              <>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Status Akses Blok</p>
+                <p className="text-base sm:text-lg font-extrabold text-[#1B4332] dark:text-emerald-300">
+                  Mode Mandor
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Data keuangan pemilik disembunyikan
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Keuntungan Bersih</p>
+                <p
+                  className={`text-base sm:text-xl font-extrabold font-mono tabular-nums ${
+                    financials.netProfitIdr >= 0
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {formatIdr(financials.netProfitIdr)}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  HPP: {formatIdr(financials.hppPerKgGreenBean)} / kg GB
+                </p>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
@@ -465,28 +562,43 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
             <div className="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 pt-2.5 lg:pt-0 lg:pl-4 space-y-1.5">
               <h3 className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
-                Agenda &amp; Pengingat Minggu Ini
+                Agenda &amp; Pengingat Mendatang ({upcomingReminders.length})
               </h3>
-              {activeFieldLogs.length === 0 ? (
+              {upcomingReminders.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Semua agenda pengawasan OPT &amp; hara terkendali. Lanjutkan pemantauan fenologi rutin.
+                  Tidak ada pengingat mendesak. Cek ulang OPT, iuran kas, dan jeda pemupukan aman.
                 </p>
               ) : (
                 <ul className="space-y-1.5">
-                  {activeFieldLogs.slice(0, 3).map((log) => (
+                  {upcomingReminders.slice(0, 4).map((rem) => (
                     <li
-                      key={log.id}
+                      key={rem.id}
                       className="flex items-center justify-between gap-3 text-xs py-1 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
                     >
-                      <div className="min-w-0">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">{log.targetName}</span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {' '}
-                          · Skor bukti {log.evidenceScore}% · {log.affectedTreesCount ?? 0} pohon
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab(rem.targetTab)}
+                        className="min-w-0 text-left hover:underline"
+                      >
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{rem.title}</span>
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {rem.subtitle}
                         </span>
-                      </div>
-                      <span className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-300 shrink-0">
-                        Cek ulang: {formatShortDate(log.recheckDate || log.date)}
+                      </button>
+                      <span
+                        className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${
+                          rem.urgency === 'overdue'
+                            ? 'text-red-600 dark:text-rose-400'
+                            : rem.urgency === 'soon'
+                              ? 'text-amber-700 dark:text-amber-300'
+                              : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {rem.daysFromNow < 0
+                          ? `Lewat ${Math.abs(rem.daysFromNow)}h`
+                          : rem.daysFromNow === 0
+                            ? 'Hari ini'
+                            : formatShortDate(rem.dueDateIso)}
                       </span>
                     </li>
                   ))}
@@ -680,81 +792,134 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
         )}
       </section>
 
+      {/* Kalender Musim & Pengingat Agronomi Otomatis */}
+      <SeasonCalendarCard
+        block={block}
+        fertilizations={fertilizations}
+        fieldLogs={fieldLogs}
+        weatherRegimeOverride={weather?.recommendedRegime}
+        defaultOpen={false}
+      />
+
       {/* Announcements & Cooperative Dues */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <section
           aria-label="Papan Pengumuman dan Jadwal Kelompok Tani"
           className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3"
         >
-          <div className="flex items-start sm:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-start sm:items-center justify-between gap-2.5">
             <div>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Megaphone className="w-4 h-4 shrink-0 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
                 <span>Papan Pengumuman &amp; Jadwal Kelompok Tani</span>
+                {unreadAnnCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-bold">
+                    {unreadAnnCount} Baru
+                  </span>
+                )}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Informasi resmi pengurus {coopSettings.coopName}
+                Informasi resmi {coopSettings.coopName}
+                {memberGroupLabel && !showOtherGroupAnn ? ` · Sasaran: Semua & ${memberGroupLabel}` : ''}
               </p>
             </div>
-            {announcements.length > 2 && (
-              <button
-                type="button"
-                onClick={() => setShowAllAnn((v) => !v)}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0 whitespace-nowrap"
-              >
-                {showAllAnn ? 'Ringkas' : `Lihat Semua (${announcements.length})`}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {unreadAnnCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => markAnnouncementsRead(groupedAnnouncements.targeted.map((a) => a.id))}
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap"
+                >
+                  Tandai Semua Dibaca
+                </button>
+              )}
+              {groupedAnnouncements.hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOtherGroupAnn((v) => !v)}
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  {showOtherGroupAnn ? 'Khusus Poktan Saya' : `Tampilkan Poktan Lain (+${groupedAnnouncements.hiddenCount})`}
+                </button>
+              )}
+              {relevantAnnouncements.length > 3 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllAnn((v) => !v)}
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  {showAllAnn ? 'Ringkas' : `Lihat Semua (${relevantAnnouncements.length})`}
+                </button>
+              )}
+            </div>
           </div>
 
           {displayedAnnouncements.length === 0 ? (
             <div className="flex-1 flex items-center justify-center rounded-xl bg-slate-50 dark:bg-slate-800/40 px-4 py-5 text-center">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Belum ada pengumuman terbaru dari pengurus {coopSettings.coopName}.
+                Belum ada pengumuman untuk kelompok tani Anda dari pengurus {coopSettings.coopName}.
               </p>
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {displayedAnnouncements.map((ann) => (
-                <article key={ann.id} className="py-2 first:pt-0 last:pb-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span
-                      className={`font-bold ${
-                        ann.category === 'penting'
-                          ? 'text-red-600 dark:text-rose-400'
-                          : ann.category === 'jadwal'
-                            ? 'text-[#B58328]'
-                            : 'text-[#1B4332] dark:text-emerald-400'
-                      }`}
-                    >
-                      {ann.category === 'penting'
-                        ? 'Penting'
-                        : ann.category === 'jadwal'
-                          ? 'Jadwal'
-                          : ann.category === 'info'
-                            ? 'Info'
-                            : ann.category}
-                    </span>
-                    {ann.targetGroup && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{ann.targetGroup}</span>
-                      </>
+              {displayedAnnouncements.map((ann) => {
+                const isUnread = !readSet.has(ann.id);
+                return (
+                  <article key={ann.id} className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-bold ${
+                            ann.category === 'penting'
+                              ? 'text-red-600 dark:text-rose-400'
+                              : ann.category === 'jadwal'
+                                ? 'text-[#B58328]'
+                                : 'text-[#1B4332] dark:text-emerald-400'
+                          }`}
+                        >
+                          {ann.category === 'penting'
+                            ? 'Penting'
+                            : ann.category === 'jadwal'
+                              ? 'Jadwal'
+                              : ann.category === 'info'
+                                ? 'Info'
+                                : ann.category}
+                        </span>
+                        {ann.targetGroup && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{ann.targetGroup}</span>
+                          </>
+                        )}
+                        {ann.eventDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono">{formatShortDate(ann.eventDate)}</span>
+                          </>
+                        )}
+                      </div>
+                      {isUnread ? (
+                        <button
+                          type="button"
+                          onClick={() => markAnnouncementsRead([ann.id])}
+                          className="text-[10px] font-bold text-[#1B4332] dark:text-emerald-300 hover:underline"
+                        >
+                          Tandai dibaca
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">Dibaca</span>
+                      )}
+                    </div>
+                    <h3 className={`text-sm ${isUnread ? 'font-extrabold' : 'font-semibold'} text-slate-900 dark:text-slate-100`}>
+                      {ann.title}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{ann.body}</p>
+                    {ann.location && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Lokasi: {ann.location}</p>
                     )}
-                    {ann.eventDate && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{formatShortDate(ann.eventDate)}</span>
-                      </>
-                    )}
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{ann.title}</h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{ann.body}</p>
-                  {ann.location && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Lokasi: {ann.location}</p>
-                  )}
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
@@ -785,9 +950,14 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
               <div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Bulan Lunas</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Bulan Lunas / Bebas</p>
                 <p className="text-base sm:text-lg font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
                   {duesEval.paidMonthsCount} / 12
+                  {duesEval.waivedMonthsCount > 0 && (
+                    <span className="ml-1 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                      (+{duesEval.waivedMonthsCount} bebas)
+                    </span>
+                  )}
                 </p>
               </div>
               <div>
@@ -803,16 +973,27 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
                 {duesEval.cells.map((cell) => (
                   <div
                     key={cell.month}
+                    title={cell.note || undefined}
                     className={`p-1.5 rounded-lg border text-center text-[11px] ${
                       cell.state === 'paid'
                         ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                        : cell.state === 'overdue'
-                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
+                        : cell.state === 'waived'
+                          ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300'
+                          : cell.state === 'overdue'
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
                     }`}
                   >
                     <p className="font-bold">{cell.monthShortLabel}</p>
-                    <p>{cell.state === 'paid' ? 'Lunas' : cell.state === 'overdue' ? 'Tunggak' : 'Belum'}</p>
+                    <p>
+                      {cell.state === 'paid'
+                        ? 'Lunas'
+                        : cell.state === 'waived'
+                          ? 'Bebas'
+                          : cell.state === 'overdue'
+                            ? 'Tunggak'
+                            : 'Belum'}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -821,16 +1002,27 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
                 {duesEval.cells.slice(-4).map((cell) => (
                   <div
                     key={cell.month}
+                    title={cell.note || undefined}
                     className={`p-1.5 rounded-lg border text-center text-[11px] ${
                       cell.state === 'paid'
                         ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                        : cell.state === 'overdue'
-                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
+                        : cell.state === 'waived'
+                          ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300'
+                          : cell.state === 'overdue'
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400'
                     }`}
                   >
                     <p className="font-bold">{cell.monthShortLabel}</p>
-                    <p>{cell.state === 'paid' ? 'Lunas' : cell.state === 'overdue' ? 'Tunggak' : 'Belum'}</p>
+                    <p>
+                      {cell.state === 'paid'
+                        ? 'Lunas'
+                        : cell.state === 'waived'
+                          ? 'Bebas'
+                          : cell.state === 'overdue'
+                            ? 'Tunggak'
+                            : 'Belum'}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -852,43 +1044,94 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
         </section>
       </div>
 
-      {/* Charts */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            Grafik Tonase Bulanan (Cherry vs Green Bean 12,5% KA)
-          </h2>
-          <DualBarChart
-            data={financials.monthlySeries.map((m) => ({
-              label: m.label,
-              primary: m.cherryKg,
-              secondary: m.greenBeanKg,
-            }))}
-            primaryLabel="Cherry Segar (kg)"
-            secondaryLabel="Green Bean 12,5% (kg)"
-            primaryColor="#9B2226"
-            secondaryColor="#1B4332"
-            unit="kg"
-          />
+      {/* Collapsible Charts */}
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setIsTonaseChartOpen((o) => !o)}
+            aria-expanded={isTonaseChartOpen}
+            className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+          >
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                Grafik Tonase Bulanan (Cherry vs Green Bean 12,5% KA)
+              </h2>
+              <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                {formatNumber(financials.totalCherryKg, 0)} kg Cherry →{' '}
+                <strong>{formatNumber(financials.totalGreenBeanKg, 1)} kg GB</strong>
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0">
+              {isTonaseChartOpen ? 'Tutup' : 'Buka'}
+              {isTonaseChartOpen ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              )}
+            </span>
+          </button>
+          {isTonaseChartOpen && (
+            <div className="px-4 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800">
+              <DualBarChart
+                data={financials.monthlySeries.map((m) => ({
+                  label: m.label,
+                  primary: m.cherryKg,
+                  secondary: m.greenBeanKg,
+                }))}
+                primaryLabel="Cherry Segar (kg)"
+                secondaryLabel="Green Bean 12,5% (kg)"
+                primaryColor="#9B2226"
+                secondaryColor="#1B4332"
+                unit="kg"
+              />
+            </div>
+          )}
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            Pendapatan vs Pengeluaran Kebun
-          </h2>
-          <DualBarChart
-            data={financials.monthlySeries.map((m) => ({
-              label: m.label,
-              primary: m.incomeIdr,
-              secondary: m.expenseIdr,
-            }))}
-            primaryLabel="Pemasukan (Rp)"
-            secondaryLabel="Pengeluaran (Rp)"
-            primaryColor="#1B4332"
-            secondaryColor="#B58328"
-            isCurrency
-          />
-        </div>
+        {!isMandorView && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setIsCashChartOpen((o) => !o)}
+              aria-expanded={isCashChartOpen}
+              className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+            >
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Pendapatan vs Pengeluaran Kebun
+                </h2>
+                <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                  Masuk {formatIdr(financials.totalIncomeIdr)} · Keluar {formatIdr(financials.totalExpenseIdr)}
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0">
+                {isCashChartOpen ? 'Tutup' : 'Buka'}
+                {isCashChartOpen ? (
+                  <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+            {isCashChartOpen && (
+              <div className="px-4 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800">
+                <DualBarChart
+                  data={financials.monthlySeries.map((m) => ({
+                    label: m.label,
+                    primary: m.incomeIdr,
+                    secondary: m.expenseIdr,
+                  }))}
+                  primaryLabel="Pemasukan (Rp)"
+                  secondaryLabel="Pengeluaran (Rp)"
+                  primaryColor="#1B4332"
+                  secondaryColor="#B58328"
+                  isCurrency
+                />
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Compact Professional Agronomy & Phenology Summary */}

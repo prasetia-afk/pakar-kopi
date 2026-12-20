@@ -1,22 +1,37 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Pencil, Plus, Printer, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import dryingParchmentImg from '../assets/images/coffee_parchment_drying_1797351342478.jpg';
 import { DualBarChart } from '../components/SimpleCharts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PdfApprovalModal } from '../components/PdfApprovalModal';
+import { PostHarvestTracker } from '../components/PostHarvestTracker';
 import { SelectWithManual } from '../components/SelectWithManual';
+import { fetchWeatherHybridSafe } from '../utils/locationWeatherClient';
+import { buildFarmerCashflowPdfModel, type ReportApprovalOptions } from '../domain/pdfReportData';
+import { generateFarmerCashflowPdf } from '../lib/pdfGenerator';
 import {
   convertCoffeeHarvest,
   getAvailableFinancialYears,
   resolveDefaultPeriodYear,
   summarizeBlockFinancialsByYear,
 } from '../domain/harvestCashbookEngine';
-import { downloadTextFile, escapeCsvCell, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
 import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
+import {
+  buildCashbookXlsxSheet,
+  buildHarvestXlsxSheet,
+  downloadXlsxWorkbook,
+  sanitizeFilenamePart,
+} from '../utils/xlsxExport';
 import type {
   CashbookEntry,
   CoffeeBlock,
   DetailMode,
+  FertilizationLog,
   HarvestLog,
+  PostHarvestLog,
   ProcessMethod,
+  WeatherSummary,
 } from '../types/coffee';
 
 interface PanenKasViewProps {
@@ -25,12 +40,18 @@ interface PanenKasViewProps {
   detailMode: DetailMode;
   harvests: HarvestLog[];
   cashbook: CashbookEntry[];
+  fertilizations?: FertilizationLog[];
+  postHarvestLogs?: PostHarvestLog[];
+  currentUserUid?: string;
+  isMandorView?: boolean;
   openQuickHarvestSignal?: number;
   onConsumeQuickHarvestSignal?: () => void;
   onSaveHarvest: (harvest: HarvestLog, linkedCashbook: CashbookEntry | null, isNew: boolean) => Promise<void>;
   onDeleteHarvest: (harvestId: string) => Promise<void>;
   onSaveCashbook: (entry: CashbookEntry, isNew: boolean) => Promise<void>;
   onDeleteCashbook: (entryId: string) => Promise<void>;
+  onSavePostHarvest?: (log: PostHarvestLog, isNew: boolean) => Promise<void>;
+  onDeletePostHarvest?: (id: string) => Promise<void>;
 }
 
 const PROCESS_LABELS: Record<ProcessMethod, string> = {
@@ -48,12 +69,18 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   detailMode,
   harvests,
   cashbook,
+  fertilizations = [],
+  postHarvestLogs = [],
+  currentUserUid,
+  isMandorView = false,
   openQuickHarvestSignal = 0,
   onConsumeQuickHarvestSignal,
   onSaveHarvest,
   onDeleteHarvest,
   onSaveCashbook,
   onDeleteCashbook,
+  onSavePostHarvest,
+  onDeletePostHarvest,
 }) => {
   const currentYear = new Date().getFullYear();
   const availablePeriodYears = useMemo(
@@ -80,6 +107,24 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   );
   const periodLabel = periodYear === 'all' ? 'Semua Tahun' : `Tahun ${periodYear}`;
   const [dryingImgError, setDryingImgError] = useState(false);
+  const [isProfitChartOpen, setIsProfitChartOpen] = useState(false);
+  const [isHppChartOpen, setIsHppChartOpen] = useState(false);
+  const [weather, setWeather] = useState<WeatherSummary | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchWeatherHybridSafe({
+      lat: block.latitude,
+      lng: block.longitude,
+      adm4Code: block.bmkgAdm4Code,
+      signal: controller.signal,
+    })
+      .then((res) => setWeather(res))
+      .catch(() => {
+        // Offline or unreachable weather stays null without blocking post-harvest logs
+      });
+    return () => controller.abort();
+  }, [block.latitude, block.longitude, block.bmkgAdm4Code]);
 
   // Multi-year filtering & pagination for Riwayat Panen & Buku Kas
   const [harvestYearFilter, setHarvestYearFilter] = useState<string>('all');
@@ -125,6 +170,10 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
     description: string;
   } | null>(null);
   const [deletingRecord, setDeletingRecord] = useState(false);
+
+  // PDF Report & Optional Approval Modal
+  const [showPdfApproval, setShowPdfApproval] = useState(false);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
 
   const openNewHarvestModal = () => {
     setEditingHarvest(null);
@@ -274,7 +323,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
     const processDisplay = (PROCESS_LABELS[cleanProcess] || cleanProcess).split('(')[0].trim();
     const existingCash = cashbook.find((c) => c.linkedHarvestId === id);
     const linkedCash: CashbookEntry | null =
-      !editingHarvest || existingCash
+      !isMandorView && (!editingHarvest || existingCash)
         ? {
             id: existingCash?.id || `cash_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             ownerUid: harvest.ownerUid,
@@ -336,21 +385,35 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
     }
   };
 
-  const handleExportCashbookCsv = () => {
-    const header = ['Tanggal', 'Tipe', 'Kategori', 'Uraian', 'Nominal (Rp)'];
-    const lines = [
-      header.map((h) => escapeCsvCell(h)).join(','),
-      ...filteredCashbook.map((c) =>
-        [
-          escapeCsvCell(c.date),
-          escapeCsvCell(c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'),
-          escapeCsvCell(c.category),
-          escapeCsvCell(c.description),
-          String(c.amountIdr),
-        ].join(',')
-      ),
-    ];
-    downloadTextFile(`buku_kas_${block.blockName.replace(/\s+/g, '_')}.csv`, lines.join('\n'), 'text/csv;charset=utf-8');
+  const handleExportCashbookXlsx = () => {
+    const suffix = periodYear === 'all' ? 'semua_tahun' : String(periodYear);
+    const sheet = buildCashbookXlsxSheet(block.blockName, filteredCashbook);
+    downloadXlsxWorkbook(`buku_kas_${sanitizeFilenamePart(block.blockName)}_${suffix}.xlsx`, [sheet]);
+  };
+
+  const handleExportHarvestXlsx = () => {
+    const suffix = harvestYearFilter === 'all' ? 'semua_tahun' : harvestYearFilter;
+    const sheet = buildHarvestXlsxSheet(block.blockName, filteredHarvests);
+    downloadXlsxWorkbook(`riwayat_panen_${sanitizeFilenamePart(block.blockName)}_${suffix}.xlsx`, [sheet]);
+  };
+
+  const handleDownloadFarmerPdf = async (approval: ReportApprovalOptions) => {
+    setGeneratingPdf(true);
+    try {
+      const model = buildFarmerCashflowPdfModel({
+        block,
+        harvests,
+        cashbook,
+        fertilizations,
+        periodYear,
+        cashTypeFilter,
+        cashSearch,
+      });
+      await generateFarmerCashflowPdf(model, approval);
+      setShowPdfApproval(false);
+    } finally {
+      setGeneratingPdf(false);
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -370,7 +433,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
             Panen Kopi &amp; Buku Kas Terstruktur
@@ -379,7 +442,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
             Konversi Gelondong Merah → Gabah (HS) → Green Bean 12,5% KA SNI · Tren HPP &amp; Laba Bersih
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 no-print">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-center gap-2 w-full lg:w-auto no-print">
           <label htmlFor="panen-period-year" className="sr-only">Filter periode tahun ringkasan &amp; HPP</label>
           <select
             id="panen-period-year"
@@ -391,7 +454,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
               setHarvestYearFilter(v);
               setCashYearFilter(v);
             }}
-            className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-900 dark:text-white"
+            className="col-span-2 sm:col-span-4 lg:col-span-1 w-full lg:w-auto min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-900 dark:text-white"
           >
             {availablePeriodYears.length === 0 && (
               <option value={String(currentYear)}>Tahun {currentYear}</option>
@@ -403,119 +466,199 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
             ))}
             <option value="all">Semua Tahun</option>
           </select>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
-          >
-            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-            Cetak Laporan
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCashbookCsv}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Unduh CSV Kas
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingCash(null);
-              setCDate(todayIsoDate());
-              setCType('expense');
-              setCCategory('Tenaga Petik & Pangkas');
-              setCDesc('');
-              setCAmount('300000');
-              setCashError(null);
-              setShowCashModal(true);
-            }}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Tambah Transaksi Kas
-          </button>
+          {!isMandorView && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowPdfApproval(true)}
+                className="w-full lg:w-auto min-h-[42px] px-3 py-2 rounded-lg border border-[#1B4332]/40 dark:border-emerald-700 text-[#1B4332] dark:text-emerald-300 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Unduh PDF Kas</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCashbookXlsx}
+                className="w-full lg:w-auto min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Excel Kas (.xlsx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingCash(null);
+                  setCDate(todayIsoDate());
+                  setCType('expense');
+                  setCCategory('Tenaga Petik & Pangkas');
+                  setCDesc('');
+                  setCAmount('300000');
+                  setCashError(null);
+                  setShowCashModal(true);
+                }}
+                className="w-full lg:w-auto min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Transaksi Kas</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={openNewHarvestModal}
-            className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] flex items-center gap-1.5"
+            className="w-full lg:w-auto min-h-[42px] px-3.5 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Catat Panen Kopi
+            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Catat Panen</span>
           </button>
         </div>
       </div>
 
+      {isMandorView && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900">
+          <strong>Mode Mandor Aktif:</strong> Anda dapat mencatat panen kopi dan tahap pasca-panen. Buku kas, HPP, laba bersih, dan laporan keuangan disembunyikan dan dikunci oleh server.
+        </div>
+      )}
+
       {/* Summary Banner with Postharvest image */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-        <div className="lg:col-span-4 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col">
-          {!dryingImgError && (
-            <img
-              src="/src/assets/images/coffee_parchment_drying_1797351342478.jpg"
-              alt="Penjemuran gabah kopi di para-para bambu"
-              referrerPolicy="no-referrer"
-              onError={() => setDryingImgError(true)}
-              className="w-full h-32 object-cover"
-            />
-          )}
-          <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
-            <div>
-              <p className="text-xs font-semibold text-[#1B4332] dark:text-emerald-300">
-                Standar Pasca-Panen SNI 01-2907
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                Kadar air Green Bean standar simpan adalah 12,0–12,5%. Petik merah ≥92% meningkatkan rendemen sekaligus harga jual specialty.
-              </p>
+      {!isMandorView && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+          <div className="lg:col-span-4 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col">
+            {!dryingImgError && (
+              <img
+                src={dryingParchmentImg}
+                alt="Penjemuran gabah kopi di para-para bambu"
+                referrerPolicy="no-referrer"
+                onError={() => setDryingImgError(true)}
+                className="w-full h-32 object-cover"
+              />
+            )}
+            <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-semibold text-[#1B4332] dark:text-emerald-300">
+                  Standar Pasca-Panen SNI 01-2907
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Kadar air Green Bean standar simpan adalah 12,0–12,5%. Petik merah ≥92% meningkatkan rendemen sekaligus harga jual specialty.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div>
+                  <p className="text-slate-500 dark:text-slate-400">Pemasukan</p>
+                  <p className="font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-300">
+                    {formatIdr(financials.totalIncomeIdr)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500 dark:text-slate-400">Pengeluaran</p>
+                  <p className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300">
+                    {formatIdr(financials.totalExpenseIdr)}
+                  </p>
+                </div>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Pemasukan</p>
-                <p className="font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-300">
-                  {formatIdr(financials.totalIncomeIdr)}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500 dark:text-slate-400">Pengeluaran</p>
-                <p className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300">
-                  {formatIdr(financials.totalExpenseIdr)}
-                </p>
-              </div>
+          </div>
+
+          <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsProfitChartOpen((o) => !o)}
+                aria-expanded={isProfitChartOpen}
+                className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+              >
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Grafik Keuntungan Bersih Bulanan
+                  </h2>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                    Laba bersih {periodLabel}:{' '}
+                    <strong
+                      className={
+                        financials.netProfitIdr >= 0
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-red-700 dark:text-red-300'
+                      }
+                    >
+                      {financials.netProfitIdr >= 0 ? '+' : ''}
+                      {formatIdr(financials.netProfitIdr)}
+                    </strong>
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0">
+                  {isProfitChartOpen ? 'Tutup' : 'Buka'}
+                  {isProfitChartOpen ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
+                </span>
+              </button>
+              {isProfitChartOpen && (
+                <div className="px-4 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <DualBarChart
+                    data={financials.monthlySeries.map((m) => ({
+                      label: m.label,
+                      primary: m.netProfitIdr,
+                    }))}
+                    primaryLabel="Laba Bersih (Rp)"
+                    primaryColor="#1B4332"
+                    isCurrency
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsHppChartOpen((o) => !o)}
+                aria-expanded={isHppChartOpen}
+                className="w-full p-4 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+              >
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Grafik Tren HPP per kg Green Bean
+                  </h2>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
+                    HPP rata-rata {periodLabel}: <strong>{formatIdr(financials.hppPerKgGreenBean)} / kg GB</strong>
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0">
+                  {isHppChartOpen ? 'Tutup' : 'Buka'}
+                  {isHppChartOpen ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
+                </span>
+              </button>
+              {isHppChartOpen && (
+                <div className="px-4 pb-4 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <DualBarChart
+                    data={financials.monthlySeries.map((m) => ({
+                      label: m.label,
+                      primary: m.hppPerKgGreenBean,
+                    }))}
+                    primaryLabel="HPP / kg Green Bean (Rp)"
+                    primaryColor="#9B2226"
+                    isCurrency
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
+      )}
 
-        <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Grafik Keuntungan Bersih Bulanan</h2>
-            <DualBarChart
-              data={financials.monthlySeries.map((m) => ({
-                label: m.label,
-                primary: m.netProfitIdr,
-              }))}
-              primaryLabel="Laba Bersih (Rp)"
-              primaryColor="#1B4332"
-              isCurrency
-            />
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Grafik Tren HPP per kg Green Bean</h2>
-            <DualBarChart
-              data={financials.monthlySeries.map((m) => ({
-                label: m.label,
-                primary: m.hppPerKgGreenBean,
-              }))}
-              primaryLabel="HPP / kg Green Bean (Rp)"
-              primaryColor="#9B2226"
-              isCurrency
-            />
-          </div>
-        </div>
-      </div>
+      {/* Log Tahap Pasca-Panen (Fermentasi, Penjemuran BMKG, Susut Simpan) */}
+      {onSavePostHarvest && onDeletePostHarvest && (
+        <PostHarvestTracker
+          block={block}
+          currentUserUid={currentUserUid || ownerUid}
+          logs={postHarvestLogs}
+          harvests={harvests}
+          weather={weather}
+          onSaveLog={onSavePostHarvest}
+          onDeleteLog={onDeletePostHarvest}
+          defaultOpen={false}
+        />
+      )}
 
       {/* Mode Profesional: Rincian Struktur HPP */}
-      {detailMode === 'profesional' && (
+      {!isMandorView && detailMode === 'profesional' && (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
           <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
             Rincian Struktur HPP per kg Green Bean 12,5% KA · {periodLabel} (Mode Profesional)
@@ -541,7 +684,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       )}
 
       {/* Riwayat Panen & Buku Kas — Bounded Multi-Year Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+      <div className={`grid grid-cols-1 ${isMandorView ? '' : 'lg:grid-cols-2'} gap-3.5`}>
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -552,7 +695,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                 Terfilter: {formatNumber(filteredHarvestGb, 1)} kg Green Bean
               </p>
             </div>
-            <div className="flex flex-wrap gap-1.5 no-print">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 w-full sm:w-auto no-print">
               <select
                 aria-label="Filter tahun panen"
                 value={harvestYearFilter}
@@ -560,7 +703,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                   setHarvestYearFilter(e.target.value);
                   setShowAllHarvests(false);
                 }}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                className="w-full sm:w-auto min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
               >
                 <option value="all">Semua Tahun</option>
                 {availableHarvestYears.map((y) => (
@@ -574,7 +717,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                   setHarvestProcessFilter(e.target.value as 'all' | ProcessMethod);
                   setShowAllHarvests(false);
                 }}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                className="w-full sm:w-auto min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
               >
                 <option value="all">Semua Proses</option>
                 <option value="full_washed">Full Washed</option>
@@ -582,6 +725,15 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                 <option value="honey">Honey</option>
                 <option value="natural">Natural</option>
               </select>
+              <button
+                type="button"
+                onClick={handleExportHarvestXlsx}
+                disabled={filteredHarvests.length === 0}
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Excel Panen (.xlsx)</span>
+              </button>
             </div>
           </div>
 
@@ -599,7 +751,8 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                         {formatShortDate(h.date)} · {formatNumber(h.cherryKg, 0)} kg Cherry → {formatNumber(h.greenBeanKg, 1)} kg GB
                       </p>
                       <p className="text-slate-500 dark:text-slate-400">
-                        {PROCESS_LABELS[h.processMethod] || h.processMethod} · Petik Merah {h.redCherryPercent}% · {formatIdr(h.grossRevenueIdr)}
+                        {PROCESS_LABELS[h.processMethod] || h.processMethod} · Petik Merah {h.redCherryPercent}%
+                        {!isMandorView ? ` · ${formatIdr(h.grossRevenueIdr)}` : ''}
                       </p>
                       {h.notes && <p className="text-[11px] text-slate-500 dark:text-slate-400">{h.notes}</p>}
                     </div>
@@ -659,6 +812,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
           )}
         </section>
 
+        {!isMandorView && (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -795,6 +949,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
             </>
           )}
         </section>
+        )}
       </div>
 
       {/* Modal Catat Panen Kopi (Top-safe Sticky Header + Scrollable Body) */}
@@ -873,36 +1028,40 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                     required
                   />
                 </div>
-                <div>
-                  <label htmlFor="harv-unit" className="block text-xs font-semibold mb-1">Satuan Harga Jual</label>
-                  <SelectWithManual
-                    id="harv-unit"
-                    value={hPriceUnit}
-                    onChange={(v) => setHPriceUnit(v)}
-                    options={[
-                      { value: 'green_bean', label: 'Harga Green Bean (Rp/kg)' },
-                      { value: 'parchment_hs', label: 'Harga Gabah / Parchment HS (Rp/kg)' },
-                      { value: 'cherry', label: 'Harga Gelondong Merah (Rp/kg)' },
-                    ]}
-                    manualPlaceholder="Contoh: Rp/kg kopi asalan / gelondong kering"
-                    manualHint="Untuk satuan manual, estimasi omzet memakai basis berat cherry segar."
-                    maxLength={40}
-                    required
-                  />
-                </div>
-                <div>
-                  <label htmlFor="harv-price" className="block text-xs font-semibold mb-1">Harga Jual (Rp/kg)</label>
-                  <input
-                    id="harv-price"
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={hPrice}
-                    onChange={(e) => setHPrice(sanitizeDecimalDraft(e.target.value))}
-                    placeholder="Contoh: 105000 atau 105000,5"
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
-                  />
-                </div>
+                {!isMandorView && (
+                  <>
+                    <div>
+                      <label htmlFor="harv-unit" className="block text-xs font-semibold mb-1">Satuan Harga Jual</label>
+                      <SelectWithManual
+                        id="harv-unit"
+                        value={hPriceUnit}
+                        onChange={(v) => setHPriceUnit(v)}
+                        options={[
+                          { value: 'green_bean', label: 'Harga Green Bean (Rp/kg)' },
+                          { value: 'parchment_hs', label: 'Harga Gabah / Parchment HS (Rp/kg)' },
+                          { value: 'cherry', label: 'Harga Gelondong Merah (Rp/kg)' },
+                        ]}
+                        manualPlaceholder="Contoh: Rp/kg kopi asalan / gelondong kering"
+                        manualHint="Untuk satuan manual, estimasi omzet memakai basis berat cherry segar."
+                        maxLength={40}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="harv-price" className="block text-xs font-semibold mb-1">Harga Jual (Rp/kg)</label>
+                      <input
+                        id="harv-price"
+                        type="text"
+                        inputMode="decimal"
+                        required
+                        value={hPrice}
+                        onChange={(e) => setHPrice(sanitizeDecimalDraft(e.target.value))}
+                        placeholder="Contoh: 105000 atau 105000,5"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                  </>
+                )}
                 <div>
                   <label htmlFor="harv-moist" className="block text-xs font-semibold mb-1">Kadar Air Green Bean (%)</label>
                   <input
@@ -939,7 +1098,12 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                   <strong>{formatNumber(previewConv.greenBeanKg, 1)} kg</strong> (Rendemen {previewConv.effectiveRendemenPercent}%)
                 </p>
                 <p className="font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
-                  Mutu: {previewConv.qualityTier} · Total Masuk Buku Kas: <strong>{formatIdr(previewConv.grossRevenueIdr)}</strong>
+                  Mutu: {previewConv.qualityTier}
+                  {!isMandorView && (
+                    <>
+                      {' '}· Total Masuk Buku Kas: <strong>{formatIdr(previewConv.grossRevenueIdr)}</strong>
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -1060,6 +1224,19 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
           if (!deletingRecord) setPendingDelete(null);
         }}
         onConfirm={() => void handleConfirmDelete()}
+      />
+
+      <PdfApprovalModal
+        open={showPdfApproval}
+        reportTitle="Laporan Arus Kas Keuangan"
+        reportSubtitle={`${block.blockName} · ${periodLabel}`}
+        defaultCity={block.villageName || ''}
+        busy={generatingPdf}
+        busyLabel="Membuat PDF..."
+        onCancel={() => {
+          if (!generatingPdf) setShowPdfApproval(false);
+        }}
+        onDownload={(approval: ReportApprovalOptions) => void handleDownloadFarmerPdf(approval)}
       />
     </div>
   );

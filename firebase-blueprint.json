@@ -115,6 +115,7 @@
         "kioskPrices": { "type": "object" },
         "hotspotRows": { "type": "integer" },
         "hotspotCols": { "type": "integer" },
+        "managerEmails": { "type": "array", "description": "Bounded list (<=10) of lowercase verified Google emails granted limited Mandor access (no cashbook)." },
         "isArchived": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -239,6 +240,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerUid", "blockId", "rowIndex", "treeIndex", "optType", "status", "severity", "createdAt", "updatedAt"]
+    },
+    "PostHarvestLog": {
+      "title": "PostHarvestLog",
+      "description": "Post-harvest processing batch tracking fermentation, daily drying moisture curve toward 12.5% SNI, and warehouse storage shrinkage.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchCode": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "linkedHarvestId": { "type": "string", "maxLength": 128 },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "processMethod": { "type": "string", "maxLength": 60 },
+        "fermentationMethod": { "type": "string", "maxLength": 60 },
+        "fermentationHours": { "type": "number" },
+        "initialWetKg": { "type": "number" },
+        "initialMoisturePercent": { "type": "number" },
+        "dailyDryingLogs": { "type": "array", "description": "Bounded array (<=60) of daily moisture readings." },
+        "finalParchmentKg": { "type": "number" },
+        "storedGreenBeanKg": { "type": "number" },
+        "afterStorageGreenBeanKg": { "type": "number" },
+        "storageDays": { "type": "integer" },
+        "storageTempC": { "type": "number" },
+        "storageHumidityPct": { "type": "number" },
+        "status": { "type": "string", "enum": ["fermenting", "drying", "stored", "completed"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockId", "batchCode", "startDate", "processMethod", "fermentationMethod", "initialWetKg", "initialMoisturePercent", "dailyDryingLogs", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -285,6 +315,10 @@
     "/blocks/{blockId}/hotspot_trees/{treeId}": {
       "schema": { "$ref": "#/entities/HotspotTree" },
       "description": "Spatial Row x Tree chronic pest hotspot markers."
+    },
+    "/blocks/{blockId}/post_harvest_logs/{logId}": {
+      "schema": { "$ref": "#/entities/PostHarvestLog" },
+      "description": "Post-harvest fermentation, drying progress, and storage shrinkage batches."
     }
   }
 }

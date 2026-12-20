@@ -22,9 +22,18 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { AppLockScreen } from './components/AppLockScreen';
+import { BackupRestoreModal } from './components/BackupRestoreModal';
+import { PocketGuideModal } from './components/PocketGuideModal';
 import { PWAInstallModalButton } from './components/PWAInstallModal';
 import { SecuritySettingsModal } from './components/SecuritySettingsModal';
 import { UserProfileModal } from './components/UserProfileModal';
+import {
+  makeValidFirestoreDocId,
+  parseAndValidateBackupJson,
+  prepareBlockForCloudImport,
+  prepareSubDocForCloudImport,
+  type ValidatedBackup,
+} from './domain/backupEngine';
 import {
   DEMO_ANNOUNCEMENTS,
   DEMO_BLOCKS,
@@ -35,6 +44,7 @@ import {
   DEMO_FIELD_LOGS,
   DEMO_HARVEST_LOGS,
   DEMO_HOTSPOTS,
+  DEMO_POST_HARVEST_LOGS,
   DEMO_USERS,
   DEMO_USER_UID,
 } from './data/demoSeedData';
@@ -57,6 +67,7 @@ import {
   fetchFreshCloudUserProfileFromServer,
   flushOfflineOutbox,
   loadCloudBlockDetails,
+  loadCloudBlockResearchExtras,
   loadCloudBlockSummaryDetails,
   loadCloudCoopBundle,
   readOfflineOutbox,
@@ -91,6 +102,7 @@ import type {
   HotspotTree,
   MainTabId,
   OfflineOutboxItem,
+  PostHarvestLog,
   UserProfile,
   UserRole,
 } from './types/coffee';
@@ -111,6 +123,7 @@ const PanenKasView = lazy(() =>
 const ResearcherDashboardView = lazy(() =>
   import('./views/ResearcherDashboardView').then((m) => ({ default: m.ResearcherDashboardView }))
 );
+import type { SyncedResearchSnapshot } from './views/ResearcherDashboardView';
 
 const THEME_KEY = 'bpk_theme_v1';
 const DEMO_STORAGE_KEY = 'bpk_demo_state_v1';
@@ -142,6 +155,7 @@ interface DemoSnapshot {
   cashbookByBlock: Record<string, CashbookEntry[]>;
   fieldLogsByBlock: Record<string, FieldLog[]>;
   hotspotsByBlock: Record<string, HotspotTree[]>;
+  postHarvestLogsByBlock?: Record<string, PostHarvestLog[]>;
 }
 
 function groupByBlock<T extends { blockId: string }>(items: T[]): Record<string, T[]> {
@@ -168,6 +182,7 @@ function buildInitialDemoSnapshot(): DemoSnapshot {
     cashbookByBlock: groupByBlock(DEMO_CASHBOOK_ENTRIES),
     fieldLogsByBlock: groupByBlock(DEMO_FIELD_LOGS),
     hotspotsByBlock: groupByBlock(DEMO_HOTSPOTS),
+    postHarvestLogsByBlock: groupByBlock(DEMO_POST_HARVEST_LOGS),
   };
 }
 
@@ -264,6 +279,7 @@ export default function App() {
   const [cashbookByBlock, setCashbookByBlock] = useState<Record<string, CashbookEntry[]>>({});
   const [fieldLogsByBlock, setFieldLogsByBlock] = useState<Record<string, FieldLog[]>>({});
   const [hotspotsByBlock, setHotspotsByBlock] = useState<Record<string, HotspotTree[]>>({});
+  const [postHarvestLogsByBlock, setPostHarvestLogsByBlock] = useState<Record<string, PostHarvestLog[]>>({});
 
   // UI & Utility state
   const [outbox, setOutbox] = useState<OfflineOutboxItem[]>([]);
@@ -275,6 +291,10 @@ export default function App() {
   const [blockModalMode, setBlockModalMode] = useState<'create' | 'edit' | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [pocketGuideOpen, setPocketGuideOpen] = useState(false);
+  const [pendingBackup, setPendingBackup] = useState<ValidatedBackup | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [restoreProgressText, setRestoreProgressText] = useState<string | null>(null);
   const [openQuickHarvestSignal, setOpenQuickHarvestSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [logoImgError, setLogoImgError] = useState(false);
@@ -402,6 +422,7 @@ export default function App() {
       cashbookByBlock,
       fieldLogsByBlock,
       hotspotsByBlock,
+      postHarvestLogsByBlock,
     };
     try {
       localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(snap));
@@ -423,6 +444,7 @@ export default function App() {
     cashbookByBlock,
     fieldLogsByBlock,
     hotspotsByBlock,
+    postHarvestLogsByBlock,
   ]);
 
   const enterDemoMode = useCallback((useStored = true) => {
@@ -446,6 +468,7 @@ export default function App() {
     setCashbookByBlock(snap.cashbookByBlock);
     setFieldLogsByBlock(snap.fieldLogsByBlock);
     setHotspotsByBlock(snap.hotspotsByBlock);
+    setPostHarvestLogsByBlock(snap.postHarvestLogsByBlock || groupByBlock(DEMO_POST_HARVEST_LOGS));
     setActiveTab('beranda');
     setWorkspaceError(null);
     setErrorNotice(null);
@@ -475,6 +498,7 @@ export default function App() {
     setCashbookByBlock(cached.cashbookByBlock || {});
     setFieldLogsByBlock(cached.fieldLogsByBlock || {});
     setHotspotsByBlock(cached.hotspotsByBlock || {});
+    setPostHarvestLogsByBlock(cached.postHarvestLogsByBlock || {});
     setActiveBlockId((prev) =>
       prev && cached.blocks.some((b) => b.id === prev)
         ? prev
@@ -506,6 +530,7 @@ export default function App() {
       cashbookByBlock,
       fieldLogsByBlock,
       hotspotsByBlock,
+      postHarvestLogsByBlock,
       cachedAtIso: nowIso,
       lastServerVerifiedAtIso: verifiedAt,
     });
@@ -532,12 +557,13 @@ export default function App() {
     cashbookByBlock,
     fieldLogsByBlock,
     hotspotsByBlock,
+    postHarvestLogsByBlock,
   ]);
 
   // Load cloud workspace for an approved Firebase user (active block only on initial load)
   const hydrateCloudWorkspace = useCallback(async (profile: UserProfile) => {
     const isAdmin = profile.role === 'researcher_admin';
-    const bundle = await loadCloudCoopBundle(profile.uid, isAdmin);
+    const bundle = await loadCloudCoopBundle(profile.uid, isAdmin, profile.email);
     setCoopSettings(bundle.settings);
     setAnnouncements(bundle.announcements);
     setDues(bundle.dues);
@@ -551,19 +577,23 @@ export default function App() {
     let cashMap: Record<string, CashbookEntry[]> = {};
     let flogMap: Record<string, FieldLog[]> = {};
     let hsMap: Record<string, HotspotTree[]> = {};
+    let phMap: Record<string, PostHarvestLog[]> = {};
     let resolvedActiveId = '';
     const truncatedNotes: string[] = [...(bundle.truncatedCollections || [])];
 
     if (bundle.blocks.length > 0) {
       const prevActive = activeBlockIdRef.current;
-      resolvedActiveId =
-        prevActive && bundle.blocks.some((b) => b.id === prevActive) ? prevActive : bundle.blocks[0].id;
-      const details = await loadCloudBlockDetails(resolvedActiveId);
+      const initBlock =
+        (prevActive && bundle.blocks.find((b) => b.id === prevActive)) || bundle.blocks[0];
+      resolvedActiveId = initBlock.id;
+      const isMandorInit = !isAdmin && initBlock.ownerUid !== profile.uid;
+      const details = await loadCloudBlockDetails(resolvedActiveId, { skipCashbook: isMandorInit });
       fertMap[resolvedActiveId] = details.fertilizations;
       harvMap[resolvedActiveId] = details.harvests;
       cashMap[resolvedActiveId] = details.cashbook;
       flogMap[resolvedActiveId] = details.fieldLogs;
       hsMap[resolvedActiveId] = details.hotspots;
+      phMap[resolvedActiveId] = details.postHarvestLogs;
       researchLoadedRef.current.add(resolvedActiveId);
       if (details.truncated.length > 0) {
         truncatedNotes.push(...details.truncated.map((name) => `${name} (blok aktif)`));
@@ -574,6 +604,7 @@ export default function App() {
       setCashbookByBlock(cashMap);
       setFieldLogsByBlock(flogMap);
       setHotspotsByBlock(hsMap);
+      setPostHarvestLogsByBlock(phMap);
       setActiveBlockId(resolvedActiveId);
     } else {
       setFertilizationsByBlock({});
@@ -581,6 +612,7 @@ export default function App() {
       setCashbookByBlock({});
       setFieldLogsByBlock({});
       setHotspotsByBlock({});
+      setPostHarvestLogsByBlock({});
       setActiveBlockId('');
     }
 
@@ -599,6 +631,7 @@ export default function App() {
       cashbookByBlock: cashMap,
       fieldLogsByBlock: flogMap,
       hotspotsByBlock: hsMap,
+      postHarvestLogsByBlock: phMap,
       cachedAtIso: nowIso,
       lastServerVerifiedAtIso: nowIso,
     });
@@ -619,14 +652,21 @@ export default function App() {
 
   // Lazy throttled summary loader for Researcher Dashboard (concurrency 4)
   const loadAdminResearchSummaries = useCallback(
-    async (blocksList: CoffeeBlock[], force = false) => {
-      if (isDemoMode || !userProfile || userProfile.role !== 'researcher_admin') return;
+    async (
+      blocksList: CoffeeBlock[],
+      force = false
+    ): Promise<{
+      harvestsByBlock: Record<string, HarvestLog[]>;
+      cashbookByBlock: Record<string, CashbookEntry[]>;
+      fieldLogsByBlock: Record<string, FieldLog[]>;
+    } | null> => {
+      if (isDemoMode || !userProfile || userProfile.role !== 'researcher_admin') return null;
       const targets = force
         ? blocksList
         : blocksList.filter(
             (b) => !researchLoadedRef.current.has(b.id) && !harvestsByBlockRef.current[b.id]
           );
-      if (targets.length === 0) return;
+      if (targets.length === 0) return null;
       setResearchDataLoading(true);
       try {
         const results = await runWithConcurrency(targets, 4, async (b) => {
@@ -634,34 +674,34 @@ export default function App() {
           return { blockId: b.id, summary };
         });
         const truncatedSet = new Set<string>();
-        setHarvestsByBlock((prev) => {
-          const next = { ...prev };
-          for (const r of results) next[r.blockId] = r.summary.harvests;
-          return next;
-        });
-        setCashbookByBlock((prev) => {
-          const next = { ...prev };
-          for (const r of results) next[r.blockId] = r.summary.cashbook;
-          return next;
-        });
-        setFieldLogsByBlock((prev) => {
-          const next = { ...prev };
-          for (const r of results) next[r.blockId] = r.summary.fieldLogs;
-          return next;
-        });
+        const patchHarvests: Record<string, HarvestLog[]> = {};
+        const patchCashbook: Record<string, CashbookEntry[]> = {};
+        const patchFieldLogs: Record<string, FieldLog[]> = {};
         for (const r of results) {
+          patchHarvests[r.blockId] = r.summary.harvests;
+          patchCashbook[r.blockId] = r.summary.cashbook;
+          patchFieldLogs[r.blockId] = r.summary.fieldLogs;
           researchLoadedRef.current.add(r.blockId);
           for (const t of r.summary.truncated) truncatedSet.add(t);
         }
+        setHarvestsByBlock((prev) => ({ ...prev, ...patchHarvests }));
+        setCashbookByBlock((prev) => ({ ...prev, ...patchCashbook }));
+        setFieldLogsByBlock((prev) => ({ ...prev, ...patchFieldLogs }));
         if (truncatedSet.size > 0) {
           showErrorNotice(
             `Sebagian catatan riset melebihi batas sesi (${[...truncatedSet].join(', ')}).`
           );
         }
+        return {
+          harvestsByBlock: patchHarvests,
+          cashbookByBlock: patchCashbook,
+          fieldLogsByBlock: patchFieldLogs,
+        };
       } catch (err) {
         if (!isOfflineOrNetworkError(err)) {
           showErrorNotice(formatUiError(err, 'Gagal memuat ringkasan data blok riset.'));
         }
+        return null;
       } finally {
         setResearchDataLoading(false);
       }
@@ -699,7 +739,9 @@ export default function App() {
     if (isDemoMode || !activeBlockId || !userProfile || userProfile.approvalStatus !== 'approved') return;
     if (fertilizationsByBlock[activeBlockId]) return;
     let cancelled = false;
-    void loadCloudBlockDetails(activeBlockId)
+    const blk = blocks.find((b) => b.id === activeBlockId);
+    const isMandor = Boolean(userProfile.role !== 'researcher_admin' && blk && blk.ownerUid !== userProfile.uid);
+    void loadCloudBlockDetails(activeBlockId, { skipCashbook: isMandor })
       .then((details) => {
         if (cancelled) return;
         setFertilizationsByBlock((prev) => ({ ...prev, [activeBlockId]: details.fertilizations }));
@@ -707,6 +749,7 @@ export default function App() {
         setCashbookByBlock((prev) => ({ ...prev, [activeBlockId]: details.cashbook }));
         setFieldLogsByBlock((prev) => ({ ...prev, [activeBlockId]: details.fieldLogs }));
         setHotspotsByBlock((prev) => ({ ...prev, [activeBlockId]: details.hotspots }));
+        setPostHarvestLogsByBlock((prev) => ({ ...prev, [activeBlockId]: details.postHarvestLogs }));
         researchLoadedRef.current.add(activeBlockId);
         if (details.truncated.length > 0) {
           showErrorNotice(
@@ -722,7 +765,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeBlockId, fertilizationsByBlock, isDemoMode, showErrorNotice, userProfile]);
+  }, [activeBlockId, blocks, fertilizationsByBlock, isDemoMode, showErrorNotice, userProfile]);
 
   const loadAuthenticatedSession = useCallback(
     async (firebaseUser: NonNullable<typeof auth.currentUser>) => {
@@ -1269,6 +1312,41 @@ export default function App() {
     }
   };
 
+  const handleSavePostHarvest = async (log: PostHarvestLog, isNew: boolean) => {
+    try {
+      if (!isDemoMode) {
+        await saveCloudSubDoc(log.blockId, 'post_harvest_logs', log.id, { ...log }, `Pasca-Panen ${log.batchCode}`, isNew, userProfile?.uid);
+        setOutbox(readOfflineOutbox(userProfile?.uid));
+      }
+      setPostHarvestLogsByBlock((prev) => {
+        const list = prev[log.blockId] || [];
+        const next = isNew ? [log, ...list] : list.map((x) => (x.id === log.id ? log : x));
+        return { ...prev, [log.blockId]: next };
+      });
+    } catch (err) {
+      const msg = formatUiError(err, 'Gagal menyimpan log pasca-panen.');
+      showErrorNotice(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleDeletePostHarvest = async (logId: string) => {
+    if (!activeBlock) return;
+    try {
+      if (!isDemoMode) {
+        await deleteCloudSubDoc(activeBlock.id, 'post_harvest_logs', logId, 'Hapus log pasca-panen', userProfile?.uid);
+        setOutbox(readOfflineOutbox(userProfile?.uid));
+      }
+      setPostHarvestLogsByBlock((prev) => ({
+        ...prev,
+        [activeBlock.id]: (prev[activeBlock.id] || []).filter((x) => x.id !== logId),
+      }));
+      showNotice('Log pasca-panen dihapus.');
+    } catch (err) {
+      showErrorNotice(formatUiError(err, 'Gagal menghapus log pasca-panen.'));
+    }
+  };
+
   // Cooperative Admin mutations
   const handleApproveMember = async (
     uid: string,
@@ -1342,17 +1420,25 @@ export default function App() {
     }
   };
 
-  const handleToggleDueCell = async (memberUid: string, year: number, month: number, nextPaid: boolean) => {
+  const handleSaveDueRecord = async (
+    memberUid: string,
+    year: number,
+    month: number,
+    status: CoopDueRecord['status'],
+    note?: string
+  ) => {
     const dueId = `due-${memberUid}-${year}-${month}`;
     const existing = dues.find((d) => d.memberUid === memberUid && d.year === year && d.month === month);
+    const cleanNote = (note || '').trim().slice(0, 300);
     const updated: CoopDueRecord = {
       id: existing?.id || dueId,
       memberUid,
       year,
       month,
-      status: nextPaid ? 'paid' : 'unpaid',
+      status,
       amountIdr: coopSettings.defaultMonthlyAmountIdr,
-      ...(nextPaid ? { paidAt: todayIsoDate() } : {}),
+      ...(status === 'paid' ? { paidAt: existing?.paidAt || todayIsoDate() } : {}),
+      ...(cleanNote ? { note: cleanNote } : {}),
     };
     try {
       if (!isDemoMode && userProfile) {
@@ -1366,7 +1452,121 @@ export default function App() {
           : [...prev, updated];
       });
     } catch (err) {
-      showErrorNotice(formatUiError(err, 'Gagal memperbarui status iuran kas.'));
+      const msg = formatUiError(err, 'Gagal memperbarui status iuran kas.');
+      showErrorNotice(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleToggleDueCell = async (memberUid: string, year: number, month: number, nextPaid: boolean) => {
+    try {
+      await handleSaveDueRecord(memberUid, year, month, nextPaid ? 'paid' : 'unpaid');
+    } catch {
+      // already notified inside handleSaveDueRecord
+    }
+  };
+
+  const handleBulkMarkDuesPaid = async (memberUid: string, year: number) => {
+    const paidAt = todayIsoDate();
+    const updates: CoopDueRecord[] = [];
+    for (let month = 1; month <= 12; month++) {
+      const existing = dues.find((d) => d.memberUid === memberUid && d.year === year && d.month === month);
+      if (existing && (existing.status === 'paid' || existing.status === 'waived')) continue;
+      updates.push({
+        id: existing?.id || `due-${memberUid}-${year}-${month}`,
+        memberUid,
+        year,
+        month,
+        status: 'paid',
+        amountIdr: coopSettings.defaultMonthlyAmountIdr,
+        paidAt: existing?.paidAt || paidAt,
+        ...(existing?.note ? { note: existing.note } : {}),
+      });
+    }
+    if (updates.length === 0) {
+      showNotice(`Seluruh bulan iuran tahun ${year} sudah lunas atau dibebaskan.`);
+      return;
+    }
+    try {
+      if (!isDemoMode && userProfile) {
+        await runWithConcurrency(updates, 4, (rec) => saveCloudDue(rec, userProfile.uid));
+        setOutbox(readOfflineOutbox(userProfile.uid));
+      }
+      setDues((prev) => {
+        const next = [...prev];
+        for (const rec of updates) {
+          const idx = next.findIndex(
+            (d) => d.memberUid === rec.memberUid && d.year === rec.year && d.month === rec.month
+          );
+          if (idx >= 0) next[idx] = rec;
+          else next.push(rec);
+        }
+        return next;
+      });
+      showNotice(`${updates.length} bulan iuran tahun ${year} ditandai Lunas.`);
+    } catch (err) {
+      showErrorNotice(formatUiError(err, 'Gagal menandai lunas 1 tahun iuran kas.'));
+    }
+  };
+
+  const handleSyncResearchForPdf = async (): Promise<SyncedResearchSnapshot | null> => {
+    if (isDemoMode || !userProfile || userProfile.role !== 'researcher_admin' || !isOnline || isOfflineSession) {
+      return null;
+    }
+    try {
+      const bundle = await loadCloudCoopBundle(userProfile.uid, true);
+      setCoopSettings(bundle.settings);
+      setAnnouncements(bundle.announcements);
+      setDues(bundle.dues);
+      setMembers(bundle.members);
+      setBlocks(bundle.blocks);
+      const loaded = await loadAdminResearchSummaries(bundle.blocks, true);
+      return {
+        coopSettings: bundle.settings,
+        members: bundle.members,
+        blocks: bundle.blocks,
+        harvestsByBlock: { ...harvestsByBlock, ...(loaded?.harvestsByBlock || {}) },
+        cashbookByBlock: { ...cashbookByBlock, ...(loaded?.cashbookByBlock || {}) },
+        fieldLogsByBlock: { ...fieldLogsByBlock, ...(loaded?.fieldLogsByBlock || {}) },
+        dues: bundle.dues,
+        announcements: bundle.announcements,
+      };
+    } catch (err) {
+      if (!isOfflineOrNetworkError(err)) {
+        showErrorNotice(formatUiError(err, 'Sinkronisasi otomatis sebelum PDF belum lengkap; menggunakan data terakhir yang dimuat.'));
+      }
+      return null;
+    }
+  };
+
+  const handleSyncResearchForDataset = async (): Promise<{
+    fertilizationsByBlock: Record<string, FertilizationLog[]>;
+    postHarvestLogsByBlock: Record<string, PostHarvestLog[]>;
+  } | null> => {
+    if (isDemoMode || !userProfile || userProfile.role !== 'researcher_admin' || !isOnline || isOfflineSession) {
+      return null;
+    }
+    try {
+      const results = await runWithConcurrency(blocks, 4, async (b) => {
+        const extras = await loadCloudBlockResearchExtras(b.id);
+        return { blockId: b.id, extras };
+      });
+      const patchFert: Record<string, FertilizationLog[]> = {};
+      const patchPh: Record<string, PostHarvestLog[]> = {};
+      for (const r of results) {
+        patchFert[r.blockId] = r.extras.fertilizations;
+        patchPh[r.blockId] = r.extras.postHarvestLogs;
+      }
+      const nextFert = { ...fertilizationsByBlock, ...patchFert };
+      const nextPh = { ...postHarvestLogsByBlock, ...patchPh };
+      setFertilizationsByBlock(nextFert);
+      setPostHarvestLogsByBlock(nextPh);
+      return { fertilizationsByBlock: nextFert, postHarvestLogsByBlock: nextPh };
+    } catch (err) {
+      if (!isOfflineOrNetworkError(err)) {
+        showErrorNotice(formatUiError(err, 'Gagal memuat data pemupukan dan pasca-panen untuk dataset riset.'));
+      }
+      return null;
     }
   };
 
@@ -1492,55 +1692,136 @@ export default function App() {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      if (!parsed || !Array.isArray(parsed.blocks) || parsed.blocks.length === 0) {
-        showErrorNotice('File cadangan JSON tidak memiliki daftar blok kebun yang valid.');
+      const res = parseAndValidateBackupJson(text);
+      if (!res.ok || !res.data) {
+        showErrorNotice(res.error || 'File cadangan JSON tidak valid.');
         return;
       }
-      const validBlocks = (parsed.blocks as CoffeeBlock[]).filter(
-        (b) => b && typeof b.id === 'string' && typeof b.blockName === 'string'
-      );
-      if (validBlocks.length === 0) {
-        showErrorNotice('Struktur blok kebun dalam file cadangan tidak valid.');
-        return;
-      }
-      const wasCloudMode = !isDemoMode;
-      if (wasCloudMode) {
-        isDemoModeRef.current = true;
-        setIsDemoMode(true);
-        setIsOfflineSession(false);
-        setActivePersona('farmer_binaan');
-        if (activeTab === 'peneliti') {
-          setActiveTab('beranda');
-        }
-      }
-      setBlocks(validBlocks);
-      setActiveBlockId(validBlocks[0].id);
-      setFertilizationsByBlock(
-        parsed.fertilizationsByBlock && typeof parsed.fertilizationsByBlock === 'object' ? parsed.fertilizationsByBlock : {}
-      );
-      setHarvestsByBlock(
-        parsed.harvestsByBlock && typeof parsed.harvestsByBlock === 'object' ? parsed.harvestsByBlock : {}
-      );
-      setCashbookByBlock(
-        parsed.cashbookByBlock && typeof parsed.cashbookByBlock === 'object' ? parsed.cashbookByBlock : {}
-      );
-      setFieldLogsByBlock(
-        parsed.fieldLogsByBlock && typeof parsed.fieldLogsByBlock === 'object' ? parsed.fieldLogsByBlock : {}
-      );
-      setHotspotsByBlock(
-        parsed.hotspotsByBlock && typeof parsed.hotspotsByBlock === 'object' ? parsed.hotspotsByBlock : {}
-      );
-      showNotice(
-        wasCloudMode
-          ? `Cadangan ${validBlocks.length} blok kebun dibuka di Mode Pratinjau lokal (data cloud Anda tetap aman).`
-          : `Cadangan ${validBlocks.length} blok kebun berhasil dipulihkan.`
-      );
+      setRestoreProgressText(null);
+      setPendingBackup(res.data);
     } catch {
       showErrorNotice('File cadangan JSON tidak valid atau rusak.');
     } finally {
       inputEl.value = '';
       setMenuOpen(false);
+    }
+  };
+
+  const handleRestoreBackupLocal = (backup: ValidatedBackup) => {
+    const wasCloudMode = !isDemoMode;
+    if (wasCloudMode) {
+      isDemoModeRef.current = true;
+      setIsDemoMode(true);
+      setIsOfflineSession(false);
+      setActivePersona('farmer_binaan');
+      if (activeTab === 'peneliti') {
+        setActiveTab('beranda');
+      }
+    }
+    setBlocks(backup.blocks);
+    setActiveBlockId(backup.blocks[0].id);
+    setFertilizationsByBlock(backup.fertilizationsByBlock);
+    setHarvestsByBlock(backup.harvestsByBlock);
+    setCashbookByBlock(backup.cashbookByBlock);
+    setFieldLogsByBlock(backup.fieldLogsByBlock);
+    setHotspotsByBlock(backup.hotspotsByBlock);
+    setPendingBackup(null);
+    showNotice(
+      wasCloudMode
+        ? `Cadangan ${backup.counts.blocks} blok kebun dibuka sebagai Pratinjau Lokal (data Cloud tetap aman).`
+        : `Cadangan ${backup.counts.blocks} blok kebun berhasil dipulihkan.`
+    );
+  };
+
+  const handleMergeBackupToCloud = async (backup: ValidatedBackup) => {
+    if (!userProfile || isDemoMode) return;
+    setRestoringBackup(true);
+    setRestoreProgressText('Menyiapkan penggabungan blok kebun ke akun Cloud...');
+    try {
+      const targetUid = userProfile.uid;
+      const existingById = new Map(blocks.map((b) => [b.id, b]));
+      const blockIdRemap = new Map<string, string>();
+      const preparedBlocks: CoffeeBlock[] = [];
+      let uploadedCount = 0;
+
+      for (let i = 0; i < backup.blocks.length; i++) {
+        const rawBlock = backup.blocks[i];
+        const existing = existingById.get(rawBlock.id);
+        const canUpdateSameId = existing && existing.ownerUid === targetUid;
+        const safeBlockId =
+          existing && !canUpdateSameId
+            ? makeValidFirestoreDocId(`blk_${targetUid.slice(0, 8)}_${Date.now()}_${i}`, 'blk', i)
+            : rawBlock.id;
+        blockIdRemap.set(rawBlock.id, safeBlockId);
+        const prepared = prepareBlockForCloudImport({ ...rawBlock, id: safeBlockId }, targetUid);
+        setRestoreProgressText(`Mengunggah blok ${i + 1}/${backup.blocks.length}: ${prepared.blockName}...`);
+        await saveCloudBlock(prepared, !canUpdateSameId, targetUid);
+        preparedBlocks.push(prepared);
+        uploadedCount += 1;
+      }
+
+      const subSpecs = [
+        { sub: 'fertilization_logs' as const, src: backup.fertilizationsByBlock, setter: setFertilizationsByBlock, label: 'Pemupukan' },
+        { sub: 'harvest_logs' as const, src: backup.harvestsByBlock, setter: setHarvestsByBlock, label: 'Panen' },
+        { sub: 'cashbook_entries' as const, src: backup.cashbookByBlock, setter: setCashbookByBlock, label: 'Buku Kas' },
+        { sub: 'field_logs' as const, src: backup.fieldLogsByBlock, setter: setFieldLogsByBlock, label: 'Field Log' },
+        { sub: 'hotspot_trees' as const, src: backup.hotspotsByBlock, setter: setHotspotsByBlock, label: 'Hotspot' },
+      ];
+
+      for (const spec of subSpecs) {
+        const entries = Object.entries(spec.src);
+        const flatTasks: Array<{ targetBlockId: string; doc: { id: string; blockId: string; ownerUid?: string } & Record<string, unknown> }> = [];
+        for (const [origBlockId, list] of entries) {
+          const targetBlockId = blockIdRemap.get(origBlockId);
+          if (!targetBlockId) continue;
+          for (const rawDoc of list) {
+            const cleanDoc = prepareSubDocForCloudImport(
+              rawDoc as unknown as { id: string; blockId: string; ownerUid?: string } & Record<string, unknown>,
+              targetBlockId,
+              targetUid
+            );
+            flatTasks.push({ targetBlockId, doc: cleanDoc });
+          }
+        }
+        if (flatTasks.length === 0) continue;
+        setRestoreProgressText(`Menggabungkan ${flatTasks.length} catatan ${spec.label}...`);
+        await runWithConcurrency(flatTasks, 4, async ({ targetBlockId, doc }) => {
+          await saveCloudSubDoc(targetBlockId, spec.sub, doc.id, doc, `${spec.label} (${doc.id})`, true, targetUid);
+          uploadedCount += 1;
+        });
+
+        spec.setter((prev: Record<string, unknown[]>) => {
+          const next = { ...prev };
+          for (const { targetBlockId, doc } of flatTasks) {
+            const cur = next[targetBlockId] || [];
+            const idx = cur.findIndex((item) => (item as { id?: string }).id === doc.id);
+            if (idx >= 0) {
+              next[targetBlockId] = cur.map((item, j) => (j === idx ? doc : item));
+            } else {
+              next[targetBlockId] = [...cur, doc];
+            }
+          }
+          return next as never;
+        });
+      }
+
+      setBlocks((prev) => {
+        const map = new Map(prev.map((b) => [b.id, b]));
+        for (const pb of preparedBlocks) map.set(pb.id, pb);
+        return Array.from(map.values());
+      });
+      if (preparedBlocks[0]) {
+        setActiveBlockId(preparedBlocks[0].id);
+      }
+      setOutbox(readOfflineOutbox(targetUid));
+      setPendingBackup(null);
+      setRestoreProgressText(null);
+      showNotice(`Berhasil menggabungkan ${preparedBlocks.length} blok (${uploadedCount} total item) ke akun Cloud Anda.`);
+    } catch (err) {
+      setRestoreProgressText(null);
+      showErrorNotice(formatUiError(err, 'Sebagian data cadangan gagal digabungkan ke Cloud.'));
+    } finally {
+      setRestoringBackup(false);
     }
   };
 
@@ -1702,6 +1983,14 @@ export default function App() {
   const activeCash = activeBlock ? cashbookByBlock[activeBlock.id] || [] : [];
   const activeFlog = activeBlock ? fieldLogsByBlock[activeBlock.id] || [] : [];
   const activeHotspots = activeBlock ? hotspotsByBlock[activeBlock.id] || [] : [];
+  const activePostHarvest = activeBlock ? postHarvestLogsByBlock[activeBlock.id] || [] : [];
+  const isMandorOnActiveBlock = Boolean(
+    !isDemoMode &&
+      userProfile &&
+      userProfile.role !== 'researcher_admin' &&
+      activeBlock &&
+      activeBlock.ownerUid !== userProfile.uid
+  );
 
   return (
     <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-28 lg:pb-10 transition-colors">
@@ -1779,6 +2068,17 @@ export default function App() {
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
               <span>{detailMode === 'profesional' ? 'Mode Profesional' : 'Mode Sederhana'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPocketGuideOpen(true)}
+              aria-label="Buka Buku Panduan Saku Offline"
+              title="Buku Panduan Saku Offline"
+              className="min-h-[38px] px-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0 whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden xl:inline">Panduan</span>
             </button>
 
             <button
@@ -2106,13 +2406,19 @@ export default function App() {
             harvestsByBlock={harvestsByBlock}
             cashbookByBlock={cashbookByBlock}
             fieldLogsByBlock={fieldLogsByBlock}
+            fertilizationsByBlock={fertilizationsByBlock}
+            postHarvestLogsByBlock={postHarvestLogsByBlock}
             dues={dues}
             announcements={announcements}
             researchDataLoading={researchDataLoading}
             onRefreshResearchData={() => void loadAdminResearchSummaries(blocks, true)}
+            onSyncResearchForPdf={handleSyncResearchForPdf}
+            onSyncResearchForDataset={handleSyncResearchForDataset}
             onApproveMember={handleApproveMember}
             onChangeMemberRole={handleChangeMemberRole}
             onToggleDueCell={handleToggleDueCell}
+            onSaveDueRecord={handleSaveDueRecord}
+            onBulkMarkDuesPaid={handleBulkMarkDuesPaid}
             onSaveAnnouncement={handleSaveAnnouncement}
             onDeleteAnnouncement={handleDeleteAnnouncement}
             onSaveCoopSettings={handleSaveCoopSettings}
@@ -2155,6 +2461,7 @@ export default function App() {
             key={activeBlock.id}
             block={activeBlock}
             userUid={activeBlock.ownerUid || userProfile.uid}
+            userFarmerGroup={userProfile.farmerGroup}
             detailMode={detailMode}
             coopSettings={coopSettings}
             announcements={announcements}
@@ -2170,6 +2477,8 @@ export default function App() {
             }}
             onEditBlock={() => setBlockModalMode('edit')}
             onUpdateBlock={(updated) => handleSaveBlock(updated, false)}
+            onOpenPocketGuide={() => setPocketGuideOpen(true)}
+            isMandorView={isMandorOnActiveBlock}
           />
         )}
 
@@ -2186,6 +2495,7 @@ export default function App() {
             onSaveFertilization={handleSaveFertilization}
             onDeleteFertilization={handleDeleteFertilization}
             onToggleArchiveBlock={handleToggleArchiveBlock}
+            isMandorView={isMandorOnActiveBlock}
           />
         )}
 
@@ -2216,12 +2526,18 @@ export default function App() {
             detailMode={detailMode}
             harvests={activeHarv}
             cashbook={activeCash}
+            fertilizations={activeFert}
+            postHarvestLogs={activePostHarvest}
+            currentUserUid={userProfile.uid}
+            isMandorView={isMandorOnActiveBlock}
             openQuickHarvestSignal={openQuickHarvestSignal}
             onConsumeQuickHarvestSignal={() => setOpenQuickHarvestSignal(0)}
             onSaveHarvest={handleSaveHarvest}
             onDeleteHarvest={handleDeleteHarvest}
             onSaveCashbook={handleSaveCashbook}
             onDeleteCashbook={handleDeleteCashbook}
+            onSavePostHarvest={handleSavePostHarvest}
+            onDeletePostHarvest={handleDeletePostHarvest}
           />
         )}
         </Suspense>
@@ -2297,6 +2613,26 @@ export default function App() {
           onClose={() => setProfileModalOpen(false)}
         />
       )}
+      <BackupRestoreModal
+        backup={pendingBackup}
+        isCloudMode={!isDemoMode}
+        isOnline={isOnline}
+        busy={restoringBackup}
+        progressText={restoreProgressText}
+        onCancel={() => {
+          if (!restoringBackup) {
+            setPendingBackup(null);
+            setRestoreProgressText(null);
+          }
+        }}
+        onRestoreLocal={handleRestoreBackupLocal}
+        onMergeToCloud={handleMergeBackupToCloud}
+      />
+      <PocketGuideModal
+        open={pocketGuideOpen}
+        onClose={() => setPocketGuideOpen(false)}
+        defaultAreaHa={activeBlock?.areaHa}
+      />
     </div>
   );
 }

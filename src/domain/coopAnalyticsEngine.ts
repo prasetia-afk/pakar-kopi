@@ -1,14 +1,17 @@
 import type {
   CashbookEntry,
   CoffeeBlock,
+  CoopAnnouncement,
   CoopDueRecord,
+  CoopSettings,
+  FertilizationLog,
   FieldLog,
   HarvestLog,
   TreatmentProgram,
   UserProfile,
 } from '../types/coffee';
 import { summarizeBlockFinancials } from './harvestCashbookEngine';
-import { escapeCsvCell } from '../utils/formatters';
+import { escapeCsvCell, todayIsoDate } from '../utils/formatters';
 
 export const MONTH_FULL_ID = [
   'Januari',
@@ -29,9 +32,11 @@ export interface DueCellEval {
   month: number;
   monthShortLabel: string;
   monthFullLabel: string;
-  state: 'paid' | 'overdue' | 'upcoming';
+  state: 'paid' | 'waived' | 'overdue' | 'upcoming';
+  status: 'paid' | 'unpaid' | 'waived';
   amountIdr: number;
   paidAt?: string;
+  note?: string;
 }
 
 export interface MemberDuesEvaluation {
@@ -39,6 +44,8 @@ export interface MemberDuesEvaluation {
   year: number;
   cells: DueCellEval[];
   paidMonthsCount: number;
+  waivedMonthsCount: number;
+  settledMonthsCount: number;
   overdueMonths: number[];
   isArrears: boolean;
   totalPaidYearIdr: number;
@@ -62,19 +69,22 @@ export function evaluateMemberDues(
   const cells: DueCellEval[] = [];
   const overdueMonths: number[] = [];
   let paidMonthsCount = 0;
+  let waivedMonthsCount = 0;
   let totalPaidYearIdr = 0;
 
   for (let m = 1; m <= 12; m++) {
     const rec = recMap.get(m);
     const amount = rec?.amountIdr ?? defaultAmountIdr;
+    const rawStatus: DueCellEval['status'] = rec?.status ?? 'unpaid';
     let state: DueCellEval['state'] = 'upcoming';
 
-    if (rec?.status === 'paid' || rec?.status === 'waived') {
+    if (rawStatus === 'paid') {
       state = 'paid';
       paidMonthsCount += 1;
-      if (rec.status === 'paid') {
-        totalPaidYearIdr += amount;
-      }
+      totalPaidYearIdr += amount;
+    } else if (rawStatus === 'waived') {
+      state = 'waived';
+      waivedMonthsCount += 1;
     } else if (year < currentYear || (year === currentYear && m <= currentMonth)) {
       state = 'overdue';
       overdueMonths.push(m);
@@ -85,8 +95,10 @@ export function evaluateMemberDues(
       monthShortLabel: MONTH_FULL_ID[m - 1].slice(0, 3),
       monthFullLabel: MONTH_FULL_ID[m - 1],
       state,
+      status: rawStatus,
       amountIdr: amount,
       paidAt: rec?.paidAt,
+      note: rec?.note,
     });
   }
 
@@ -95,6 +107,8 @@ export function evaluateMemberDues(
     year,
     cells,
     paidMonthsCount,
+    waivedMonthsCount,
+    settledMonthsCount: paidMonthsCount + waivedMonthsCount,
     overdueMonths,
     isArrears: overdueMonths.length > 0,
     totalPaidYearIdr,
@@ -189,19 +203,35 @@ export function buildDuesCsv(
   currentYear: number,
   currentMonth: number
 ): string {
-  const header = ['UID', 'Nama', 'Desa', 'Kelompok Tani', 'Status Akun', ...MONTH_FULL_ID, 'Total Dibayar (Rp)'];
+  const header = ['UID', 'Nama', 'Desa', 'Kelompok Tani', 'Status Akun', ...MONTH_FULL_ID, 'Bulan Dibebaskan', 'Total Dibayar (Rp)', 'Catatan Iuran'];
   const lines = [header.map((h) => escapeCsvCell(h)).join(',')];
 
   for (const m of members) {
     const evalRes = evaluateMemberDues(m.uid, dues, year, defaultAmountIdr, currentYear, currentMonth);
+    const notesJoined = evalRes.cells
+      .filter((c) => c.note?.trim())
+      .map((c) => `${c.monthShortLabel}: ${c.note!.trim()}`)
+      .join(' | ');
     const cols = [
       escapeCsvCell(m.uid),
       escapeCsvCell(m.fullName || m.displayName || ''),
       escapeCsvCell(m.villageName || ''),
       escapeCsvCell(m.farmerGroup || ''),
       escapeCsvCell(m.approvalStatus),
-      ...evalRes.cells.map((c) => escapeCsvCell(c.state === 'paid' ? 'Lunas' : c.state === 'overdue' ? 'Tunggak' : 'Belum')),
+      ...evalRes.cells.map((c) =>
+        escapeCsvCell(
+          c.state === 'paid'
+            ? 'Lunas'
+            : c.state === 'waived'
+              ? 'Dibebaskan'
+              : c.state === 'overdue'
+                ? 'Tunggak'
+                : 'Belum'
+        )
+      ),
+      String(evalRes.waivedMonthsCount),
       String(evalRes.totalPaidYearIdr),
+      escapeCsvCell(notesJoined),
     ];
     lines.push(cols.join(','));
   }
@@ -366,5 +396,208 @@ export function validateAnnouncementInput(input: {
     },
   };
 }
+
+export function validateDueNote(note?: string): { ok: boolean; error?: string; sanitized: string } {
+  const clean = (note || '').trim();
+  if (clean.length > 300) {
+    return { ok: false, error: 'Catatan iuran maksimal 300 karakter.', sanitized: clean.slice(0, 300) };
+  }
+  return { ok: true, sanitized: clean };
+}
+
+export function buildHarvestCsv(blockName: string, harvests: HarvestLog[]): string {
+  const header = [
+    'Tanggal',
+    'Blok Kebun',
+    'Cherry Segar (kg)',
+    'Gabah HS (kg)',
+    'Green Bean 12,5% (kg)',
+    'Rendemen (%)',
+    'Petik Merah (%)',
+    'Cacat / Defect (%)',
+    'Kadar Air (%)',
+    'Metode Olah',
+    'Satuan Harga',
+    'Harga per kg (Rp)',
+    'Omzet Kotor (Rp)',
+    'Catatan',
+  ];
+  const lines = [header.map((h) => escapeCsvCell(h)).join(',')];
+
+  for (const h of harvests) {
+    const rendemen = h.cherryKg > 0 ? Number(((h.greenBeanKg / h.cherryKg) * 100).toFixed(1)) : 0;
+    lines.push(
+      [
+        escapeCsvCell(h.date),
+        escapeCsvCell(blockName),
+        String(h.cherryKg),
+        String(h.parchmentHsKg ?? ''),
+        String(h.greenBeanKg),
+        String(rendemen),
+        String(h.redCherryPercent),
+        String(h.defectPercent ?? ''),
+        String(h.moisturePercent ?? ''),
+        escapeCsvCell(h.processMethod),
+        escapeCsvCell(h.priceUnit ?? ''),
+        String(h.pricePerKgIdr ?? ''),
+        String(h.grossRevenueIdr),
+        escapeCsvCell(h.notes || ''),
+      ].join(',')
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export function filterAnnouncementsForGroup(
+  announcements: CoopAnnouncement[],
+  memberFarmerGroup?: string
+): { targeted: CoopAnnouncement[]; hiddenCount: number } {
+  const normalizedMemberGroup = (memberFarmerGroup || '').trim().toLowerCase();
+  const targeted: CoopAnnouncement[] = [];
+  let hiddenCount = 0;
+
+  for (const ann of announcements) {
+    const target = (ann.targetGroup || '').trim().toLowerCase();
+    const isForAll =
+      !target ||
+      target === 'semua' ||
+      target === 'semua poktan' ||
+      target === 'semua anggota' ||
+      target === 'semua kelompok tani';
+    if (
+      isForAll ||
+      (normalizedMemberGroup &&
+        (target === normalizedMemberGroup ||
+          target.includes(normalizedMemberGroup) ||
+          normalizedMemberGroup.includes(target)))
+    ) {
+      targeted.push(ann);
+    } else {
+      hiddenCount += 1;
+    }
+  }
+
+  return { targeted, hiddenCount };
+}
+
+export interface UpcomingReminderItem {
+  id: string;
+  kind: 'opt_recheck' | 'dues' | 'fertilizer_gap';
+  title: string;
+  subtitle: string;
+  dueDateIso: string;
+  daysFromNow: number;
+  urgency: 'overdue' | 'soon' | 'upcoming';
+  targetTab: 'dokter' | 'kebun' | 'beranda';
+}
+
+function diffDaysLocal(targetIso: string, todayIso: string): number {
+  const parse = (s: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s.trim());
+    if (!m) return NaN;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  };
+  const a = parse(targetIso);
+  const b = parse(todayIso);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 999;
+  return Math.round((a - b) / 86400000);
+}
+
+function addDaysIso(baseIso: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(baseIso.trim());
+  if (!m) return baseIso;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days);
+  return todayIsoDate(dt);
+}
+
+export function buildUpcomingReminders(input: {
+  fieldLogs: FieldLog[];
+  duesEval: MemberDuesEvaluation;
+  coopSettings: CoopSettings;
+  fertilizations: FertilizationLog[];
+  now?: Date;
+}): UpcomingReminderItem[] {
+  const now = input.now || new Date();
+  const todayIso = todayIsoDate(now);
+  const items: UpcomingReminderItem[] = [];
+
+  for (const log of input.fieldLogs) {
+    if (log.status === 'resolved') continue;
+    const dueIso = (log.recheckDate || log.date || '').slice(0, 10);
+    if (!dueIso) continue;
+    const days = diffDaysLocal(dueIso, todayIso);
+    items.push({
+      id: `recheck_${log.id}`,
+      kind: 'opt_recheck',
+      title: `Cek ulang: ${log.targetName}`,
+      subtitle: `Skor bukti ${log.evidenceScore}% · ${log.affectedTreesCount ?? 0} pohon`,
+      dueDateIso: dueIso,
+      daysFromNow: days,
+      urgency: days < 0 ? 'overdue' : days <= 7 ? 'soon' : 'upcoming',
+      targetTab: 'dokter',
+    });
+  }
+
+  const curMonthCell = input.duesEval.cells.find((c) => c.month === now.getMonth() + 1);
+  if (input.duesEval.overdueMonths.length > 0) {
+    const firstOverdueMonth = input.duesEval.overdueMonths[0];
+    const dueIso = `${input.duesEval.year}-${String(firstOverdueMonth).padStart(2, '0')}-${String(
+      Math.max(1, Math.min(28, input.coopSettings.dueDayOfMonth))
+    ).padStart(2, '0')}`;
+    const days = diffDaysLocal(dueIso, todayIso);
+    items.push({
+      id: `dues_overdue_${input.duesEval.year}_${firstOverdueMonth}`,
+      kind: 'dues',
+      title: `Iuran Koperasi (${input.duesEval.overdueMonths.length} bulan)`,
+      subtitle: `Jatuh tempo tgl ${input.coopSettings.dueDayOfMonth} · ${input.coopSettings.coopName}`,
+      dueDateIso: dueIso,
+      daysFromNow: days,
+      urgency: days <= 0 ? 'overdue' : 'soon',
+      targetTab: 'beranda',
+    });
+  } else if (curMonthCell && curMonthCell.state === 'upcoming') {
+    const dueIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      Math.max(1, Math.min(28, input.coopSettings.dueDayOfMonth))
+    ).padStart(2, '0')}`;
+    const days = diffDaysLocal(dueIso, todayIso);
+    if (days <= 14) {
+      items.push({
+        id: `dues_upcoming_${dueIso}`,
+        kind: 'dues',
+        title: `Jatuh tempo iuran ${MONTH_FULL_ID[now.getMonth()]}`,
+        subtitle: `Tgl ${input.coopSettings.dueDayOfMonth} · ${input.coopSettings.coopName}`,
+        dueDateIso: dueIso,
+        daysFromNow: days,
+        urgency: days < 0 ? 'overdue' : days <= 7 ? 'soon' : 'upcoming',
+        targetTab: 'beranda',
+      });
+    }
+  }
+
+  const latestDolomit = [...input.fertilizations]
+    .filter((f) => f.fertilizerType.toLowerCase().includes('dolomit'))
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (latestDolomit) {
+    const safeUreaIso = addDaysIso(latestDolomit.date, 21);
+    const daysToSafeUrea = diffDaysLocal(safeUreaIso, todayIso);
+    if (daysToSafeUrea >= 0 && daysToSafeUrea <= 21) {
+      items.push({
+        id: `fert_gap_${latestDolomit.id}`,
+        kind: 'fertilizer_gap',
+        title: 'Jeda aman setelah Dolomit (Urea)',
+        subtitle: `Aplikasi Urea aman mulai ${safeUreaIso} (jeda 21 hari)`,
+        dueDateIso: safeUreaIso,
+        daysFromNow: daysToSafeUrea,
+        urgency: daysToSafeUrea <= 3 ? 'soon' : 'upcoming',
+        targetTab: 'kebun',
+      });
+    }
+  }
+
+  const rank = (u: UpcomingReminderItem['urgency']) => (u === 'overdue' ? 0 : u === 'soon' ? 1 : 2);
+  return items.sort((a, b) => rank(a.urgency) - rank(b.urgency) || a.daysFromNow - b.daysFromNow);
+}
+
 
 

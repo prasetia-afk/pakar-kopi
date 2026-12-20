@@ -3,9 +3,13 @@ import {
   CheckCircle2,
   Download,
   Megaphone,
+  Pencil,
   Plus,
   Printer,
+  RefreshCw,
+  Save,
   Search,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -13,16 +17,21 @@ import {
   UserX,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SelectWithManual } from '../components/SelectWithManual';
 import {
   MONTH_FULL_ID,
   buildDuesCsv,
   buildResearchBenchmark,
+  buildResearchBenchmarkCsv,
   evaluateMemberDues,
+  validateAnnouncementInput,
+  validateCoopSettingsInput,
 } from '../domain/coopAnalyticsEngine';
 import { getCultivarById } from '../domain/coffeeCultivars';
 import { canManageMemberRole } from '../domain/researcherAccess';
 import { downloadTextFile, formatIdr, formatNumber } from '../utils/formatters';
+import { parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -46,11 +55,14 @@ interface ResearcherDashboardViewProps {
   fieldLogsByBlock: Record<string, FieldLog[]>;
   dues: CoopDueRecord[];
   announcements: CoopAnnouncement[];
+  researchDataLoading?: boolean;
+  onRefreshResearchData?: () => void;
   onApproveMember: (uid: string, status: UserProfile['approvalStatus'], rejectionReason?: string) => Promise<void>;
   onChangeMemberRole?: (member: UserProfile, nextRole: UserRole) => Promise<void>;
   onToggleDueCell: (memberUid: string, year: number, month: number, nextPaid: boolean) => Promise<void>;
   onSaveAnnouncement: (ann: CoopAnnouncement, isNew: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
+  onSaveCoopSettings?: (settings: CoopSettings) => Promise<void>;
   onOpenBlock: (blockId: string) => void;
 }
 
@@ -64,11 +76,14 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   fieldLogsByBlock,
   dues,
   announcements,
+  researchDataLoading = false,
+  onRefreshResearchData,
   onApproveMember,
   onChangeMemberRole,
   onToggleDueCell,
   onSaveAnnouncement,
   onDeleteAnnouncement,
+  onSaveCoopSettings,
   onOpenBlock,
 }) => {
   const now = new Date();
@@ -80,6 +95,28 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   const [memberSearch, setMemberSearch] = useState('');
   const [showAllMembers, setShowAllMembers] = useState(false);
   const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    | {
+        kind: 'deleteAnnouncement';
+        id: string;
+        title: string;
+        description: string;
+        confirmLabel: string;
+        tone: 'danger';
+      }
+    | {
+        kind: 'memberStatus';
+        uid: string;
+        status: 'rejected' | 'suspended';
+        reason: string;
+        title: string;
+        description: string;
+        confirmLabel: string;
+        tone: 'danger' | 'warning';
+      }
+    | null
+  >(null);
+  const [executingAction, setExecutingAction] = useState(false);
 
   // Dues Matrix multi-year & filter
   const [duesYear, setDuesYear] = useState<number>(currentYear);
@@ -98,24 +135,77 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   const [optSeverityFilter, setOptSeverityFilter] = useState<'all' | 'high' | 'other'>('all');
   const [showAllOptCases, setShowAllOptCases] = useState(false);
 
-  // Announcement modal
+  // Announcement modal (create & edit)
   const [showAnnModal, setShowAnnModal] = useState(false);
+  const [editingAnn, setEditingAnn] = useState<CoopAnnouncement | null>(null);
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [annCat, setAnnCat] = useState<CoopAnnouncement['category']>('jadwal');
   const [annDate, setAnnDate] = useState('');
   const [annLocation, setAnnLocation] = useState('');
+  const [annTargetGroup, setAnnTargetGroup] = useState('Semua Poktan');
   const [annError, setAnnError] = useState<string | null>(null);
   const [savingAnn, setSavingAnn] = useState(false);
 
+  // Cooperative Settings modal
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsName, setSettingsName] = useState(coopSettings.coopName);
+  const [settingsAmount, setSettingsAmount] = useState(String(coopSettings.defaultMonthlyAmountIdr));
+  const [settingsDueDay, setSettingsDueDay] = useState(String(coopSettings.dueDayOfMonth));
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+
   useEffect(() => {
-    if (!showAnnModal) return;
+    if (!showAnnModal && !showSettingsModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowAnnModal(false);
+      if (e.key === 'Escape') {
+        if (!savingAnn) setShowAnnModal(false);
+        if (!savingSettings) setShowSettingsModal(false);
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [showAnnModal]);
+  }, [showAnnModal, showSettingsModal, savingAnn, savingSettings]);
+
+  const targetGroupOptions = useMemo(() => {
+    const groups = new Set<string>(['Semua Poktan']);
+    for (const m of members) {
+      if (m.farmerGroup?.trim()) groups.add(m.farmerGroup.trim());
+    }
+    return Array.from(groups).map((g) => ({ value: g, label: g }));
+  }, [members]);
+
+  const openNewAnnModal = () => {
+    setEditingAnn(null);
+    setAnnTitle('');
+    setAnnBody('');
+    setAnnCat('jadwal');
+    setAnnDate('');
+    setAnnLocation('');
+    setAnnTargetGroup('Semua Poktan');
+    setAnnError(null);
+    setShowAnnModal(true);
+  };
+
+  const openEditAnnModal = (a: CoopAnnouncement) => {
+    setEditingAnn(a);
+    setAnnTitle(a.title);
+    setAnnBody(a.body);
+    setAnnCat(a.category);
+    setAnnDate(a.eventDate || '');
+    setAnnLocation(a.location || '');
+    setAnnTargetGroup(a.targetGroup || 'Semua Poktan');
+    setAnnError(null);
+    setShowAnnModal(true);
+  };
+
+  const openCoopSettingsModal = () => {
+    setSettingsName(coopSettings.coopName);
+    setSettingsAmount(String(coopSettings.defaultMonthlyAmountIdr));
+    setSettingsDueDay(String(coopSettings.dueDayOfMonth));
+    setSettingsError(null);
+    setShowSettingsModal(true);
+  };
 
   const availableDuesYears = useMemo(() => {
     const yrs = new Set<number>([currentYear, currentYear - 1]);
@@ -228,6 +318,28 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
 
   const displayedBenchmarkRows = showAllBenchmark ? searchedBenchmarkRows : searchedBenchmarkRows.slice(0, 8);
 
+  const handleExportBenchmarkCsv = () => {
+    const csv = buildResearchBenchmarkCsv(searchedBenchmarkRows);
+    const suffix = benchmarkYear === 'all' ? 'semua_tahun' : String(benchmarkYear);
+    downloadTextFile(`benchmark_riset_kopi_${suffix}.csv`, csv, 'text/csv;charset=utf-8');
+  };
+
+  const handleConfirmAdminAction = async () => {
+    if (!pendingAction) return;
+    setExecutingAction(true);
+    try {
+      if (pendingAction.kind === 'deleteAnnouncement') {
+        await onDeleteAnnouncement(pendingAction.id);
+      } else {
+        const cleanReason = pendingAction.reason.trim().slice(0, 300);
+        await onApproveMember(pendingAction.uid, pendingAction.status, cleanReason);
+      }
+      setPendingAction(null);
+    } finally {
+      setExecutingAction(false);
+    }
+  };
+
   const criticalOptLogs = useMemo(() => {
     const q = optSearch.trim().toLowerCase();
     return Object.entries(fieldLogsByBlock)
@@ -259,45 +371,70 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   const handlePublishAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
     setAnnError(null);
-    const title = annTitle.trim().slice(0, 150);
-    const body = annBody.trim().slice(0, 2000);
-    if (title.length < 3) {
-      setAnnError('Judul pengumuman minimal 3 karakter.');
+    const check = validateAnnouncementInput({
+      title: annTitle,
+      body: annBody,
+      category: annCat,
+      eventDate: annDate,
+      location: annLocation,
+      targetGroup: annTargetGroup,
+    });
+    if (!check.ok || !check.sanitized) {
+      setAnnError(check.error || 'Data pengumuman belum valid.');
       return;
     }
-    if (body.length < 3) {
-      setAnnError('Isi pengumuman minimal 3 karakter.');
-      return;
-    }
-    const cleanCat = (annCat.trim() || 'info').slice(0, 40);
-    if (cleanCat.length < 2) {
-      setAnnError('Kategori pengumuman manual minimal 2 karakter.');
-      return;
-    }
+    const isNew = !editingAnn;
     setSavingAnn(true);
     try {
       await onSaveAnnouncement(
         {
-          id: `ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title,
-          body,
-          category: cleanCat,
-          ...(annDate ? { eventDate: annDate } : {}),
-          ...(annLocation.trim() ? { location: annLocation.trim().slice(0, 150) } : {}),
-          targetGroup: 'Semua Poktan',
-          authorUid: currentUserUid,
+          id: editingAnn?.id || `ann_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title: check.sanitized.title,
+          body: check.sanitized.body,
+          category: check.sanitized.category as CoopAnnouncement['category'],
+          ...(check.sanitized.eventDate ? { eventDate: check.sanitized.eventDate } : {}),
+          ...(check.sanitized.location ? { location: check.sanitized.location } : {}),
+          ...(check.sanitized.targetGroup ? { targetGroup: check.sanitized.targetGroup } : {}),
+          authorUid: editingAnn?.authorUid || currentUserUid,
         },
-        true
+        isNew
       );
-      setAnnTitle('');
-      setAnnBody('');
-      setAnnDate('');
-      setAnnLocation('');
+      setEditingAnn(null);
       setShowAnnModal(false);
     } catch (err) {
-      setAnnError(err instanceof Error ? err.message : 'Gagal menerbitkan pengumuman.');
+      setAnnError(err instanceof Error ? err.message : 'Gagal menyimpan pengumuman.');
     } finally {
       setSavingAnn(false);
+    }
+  };
+
+  const handleSaveSettingsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveCoopSettings) return;
+    setSettingsError(null);
+    const parsedAmount = parseFlexibleDecimal(settingsAmount);
+    const parsedDueDay = Number(settingsDueDay);
+    const check = validateCoopSettingsInput({
+      coopName: settingsName,
+      defaultMonthlyAmountIdr: parsedAmount,
+      dueDayOfMonth: parsedDueDay,
+    });
+    if (!check.ok || !check.sanitized) {
+      setSettingsError(check.error || 'Pengaturan koperasi belum valid.');
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      await onSaveCoopSettings({
+        ...coopSettings,
+        id: coopSettings.id || 'default',
+        ...check.sanitized,
+      });
+      setShowSettingsModal(false);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan koperasi.');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -313,6 +450,17 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
           </p>
         </div>
         <div className="flex flex-wrap gap-2 no-print">
+          {onRefreshResearchData && (
+            <button
+              type="button"
+              onClick={onRefreshResearchData}
+              disabled={researchDataLoading}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${researchDataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {researchDataLoading ? 'Memuat data blok...' : 'Muat Ulang Data Riset'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
@@ -339,9 +487,19 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Unduh Iuran {duesYear} (.CSV)
           </button>
+          {onSaveCoopSettings && (
+            <button
+              type="button"
+              onClick={openCoopSettingsModal}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              Pengaturan Koperasi
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setShowAnnModal(true)}
+            onClick={openNewAnnModal}
             className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -452,7 +610,18 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                   {m.approvalStatus === 'pending' && m.role !== 'researcher_admin' && (
                     <button
                       type="button"
-                      onClick={() => void onApproveMember(m.uid, 'rejected', 'Pendaftaran ditolak pengurus.')}
+                      onClick={() =>
+                        setPendingAction({
+                          kind: 'memberStatus',
+                          uid: m.uid,
+                          status: 'rejected',
+                          reason: 'Pendaftaran ditolak pengurus.',
+                          title: 'Tolak Pendaftaran Anggota?',
+                          description: `Pendaftaran atas nama ${m.fullName || m.displayName || m.email} akan ditolak dan akses sinkronisasi kebunnya dinonaktifkan.`,
+                          confirmLabel: 'Ya, Tolak',
+                          tone: 'danger',
+                        })
+                      }
                       className="min-h-[34px] px-3 py-1 rounded-lg border border-red-200 text-red-600 font-semibold flex items-center gap-1"
                     >
                       <UserX className="w-3.5 h-3.5" aria-hidden="true" />
@@ -462,15 +631,23 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                   {m.approvalStatus === 'approved' && m.role !== 'researcher_admin' && (
                     <button
                       type="button"
-                      onClick={() =>
-                        void onApproveMember(
-                          m.uid,
-                          'suspended',
-                          (memberArrearsMap.get(m.uid) || 0) > 0
-                            ? `Tunggakan iuran kas bulanan (${memberArrearsMap.get(m.uid)} bulan). Silakan lunasi iuran untuk mengaktifkan kembali akses & sinkronisasi.`
-                            : 'Akses dibekukan sementara oleh pengurus koperasi.'
-                        )
-                      }
+                      onClick={() => {
+                        const arrears = memberArrearsMap.get(m.uid) || 0;
+                        const reason =
+                          arrears > 0
+                            ? `Tunggakan iuran kas bulanan (${arrears} bulan). Silakan lunasi iuran untuk mengaktifkan kembali akses & sinkronisasi.`
+                            : 'Akses dibekukan sementara oleh pengurus koperasi.';
+                        setPendingAction({
+                          kind: 'memberStatus',
+                          uid: m.uid,
+                          status: 'suspended',
+                          reason,
+                          title: 'Bekukan Akses Anggota?',
+                          description: `Akun ${m.fullName || m.displayName || m.email} akan dibekukan sementara. Sesuaikan alasan yang akan ditampilkan kepada anggota di bawah ini.`,
+                          confirmLabel: 'Ya, Bekukan',
+                          tone: 'warning',
+                        });
+                      }}
                       className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-300 text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1"
                     >
                       <UserX className="w-3.5 h-3.5" aria-hidden="true" />
@@ -637,13 +814,19 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                         ) : evalRes.isArrears ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              void onApproveMember(
-                                m.uid,
-                                'suspended',
-                                `Tunggakan iuran kas bulanan (${evalRes.overdueMonths.length} bulan pada ${duesYear}). Lunasi iuran ke pengurus untuk mengaktifkan sinkronisasi kembali.`
-                              )
-                            }
+                            onClick={() => {
+                              const reason = `Tunggakan iuran kas bulanan (${evalRes.overdueMonths.length} bulan pada ${duesYear}). Lunasi iuran ke pengurus untuk mengaktifkan sinkronisasi kembali.`;
+                              setPendingAction({
+                                kind: 'memberStatus',
+                                uid: m.uid,
+                                status: 'suspended',
+                                reason,
+                                title: 'Bekukan Akses Anggota?',
+                                description: `Akun ${m.fullName || m.displayName || m.email} akan dibekukan sementara. Sesuaikan alasan yang akan ditampilkan kepada anggota di bawah ini.`,
+                                confirmLabel: 'Ya, Bekukan',
+                                tone: 'warning',
+                              });
+                            }}
                             className="px-2 py-0.5 rounded border border-amber-300 text-amber-800 dark:text-amber-300 font-sans text-[10px] font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30"
                           >
                             Bekukan
@@ -699,6 +882,15 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
               <option value="liberika">Liberika</option>
               <option value="tidak_diketahui">Tidak Diketahui / Campur</option>
             </select>
+            <button
+              type="button"
+              onClick={handleExportBenchmarkCsv}
+              disabled={searchedBenchmarkRows.length === 0}
+              className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh CSV Benchmark
+            </button>
           </div>
         </div>
 
@@ -757,7 +949,14 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                   return (
                     <tr key={row.block.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-2.5 pr-3">
-                        <p className="font-bold text-slate-900 dark:text-white">{row.block.blockName}</p>
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          {row.block.blockName}
+                          {row.block.isArchived && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              (Arsip)
+                            </span>
+                          )}
+                        </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           {row.block.farmerName} · {row.block.villageName}
                         </p>
@@ -897,18 +1096,42 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
             ) : (
               announcements.map((a) => (
                 <div key={a.id} className="py-2.5 flex items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-bold text-slate-900 dark:text-white">{a.title}</p>
-                    <p className="text-slate-600 dark:text-slate-300">{a.body}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {a.category}
+                      {a.targetGroup ? ` · ${a.targetGroup}` : ''}
+                      {a.eventDate ? ` · ${a.eventDate}` : ''}
+                    </p>
+                    <p className="text-slate-600 dark:text-slate-300 mt-0.5">{a.body}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteAnnouncement(a.id)}
-                    aria-label={`Hapus pengumuman ${a.title}`}
-                    className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 no-print shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 no-print shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditAnnModal(a)}
+                      aria-label={`Edit pengumuman ${a.title}`}
+                      className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingAction({
+                          kind: 'deleteAnnouncement',
+                          id: a.id,
+                          title: 'Hapus Pengumuman Koperasi?',
+                          description: `Pengumuman "${a.title}" akan dihapus permanen dari dashboard seluruh anggota.`,
+                          confirmLabel: 'Ya, Hapus',
+                          tone: 'danger',
+                        })
+                      }
+                      aria-label={`Hapus pengumuman ${a.title}`}
+                      className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -921,10 +1144,11 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
           <form onSubmit={handlePublishAnnouncement} className="w-full max-w-md my-auto max-h-[92dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xl">
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <h3 id="ann-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
-                Buat Pengumuman Kelompok Tani
+                {editingAnn ? 'Edit Pengumuman Koperasi' : 'Buat Pengumuman Kelompok Tani'}
               </h3>
               <button
                 type="button"
+                disabled={savingAnn}
                 onClick={() => setShowAnnModal(false)}
                 aria-label="Tutup form pengumuman"
                 className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
@@ -965,6 +1189,17 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
                 </div>
               </div>
               <div>
+                <label htmlFor="ann-target" className="block text-xs font-semibold mb-1">Sasaran Kelompok Tani</label>
+                <SelectWithManual
+                  id="ann-target"
+                  value={annTargetGroup}
+                  onChange={(v) => setAnnTargetGroup(v)}
+                  options={targetGroupOptions}
+                  manualPlaceholder="Contoh: Poktan Lereng Selatan / Desa Pegasing"
+                  maxLength={120}
+                />
+              </div>
+              <div>
                 <label htmlFor="ann-loc" className="block text-xs font-semibold mb-1">Lokasi (Opsional)</label>
                 <input id="ann-loc" type="text" maxLength={150} value={annLocation} onChange={(e) => setAnnLocation(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
               </div>
@@ -974,16 +1209,162 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
               </div>
             </div>
             <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 shrink-0 bg-white dark:bg-slate-900">
-              <button type="button" onClick={() => setShowAnnModal(false)} className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold">
+              <button type="button" disabled={savingAnn} onClick={() => setShowAnnModal(false)} className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold">
                 Batal
               </button>
               <button type="submit" disabled={savingAnn} className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] disabled:opacity-60">
-                {savingAnn ? 'Menerbitkan...' : 'Terbitkan Pengumuman'}
+                {savingAnn
+                  ? 'Menyimpan...'
+                  : editingAnn
+                    ? 'Simpan Perubahan'
+                    : 'Terbitkan Pengumuman'}
               </button>
             </div>
           </form>
         </div>
       )}
+
+      {showSettingsModal && onSaveCoopSettings && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="coop-settings-modal-title"
+          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/55 p-3 sm:p-4 overflow-y-auto"
+          onClick={() => {
+            if (!savingSettings) setShowSettingsModal(false);
+          }}
+        >
+          <form
+            onSubmit={handleSaveSettingsSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md my-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl overflow-hidden"
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <h3 id="coop-settings-modal-title" className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Settings className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+                Pengaturan Koperasi
+              </h3>
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={() => setShowSettingsModal(false)}
+                aria-label="Tutup pengaturan koperasi"
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3">
+              {settingsError && (
+                <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+                  {settingsError}
+                </div>
+              )}
+              <div>
+                <label htmlFor="coop-name-input" className="block text-xs font-semibold mb-1">
+                  Nama Koperasi / Kelompok Utama
+                </label>
+                <input
+                  id="coop-name-input"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={150}
+                  value={settingsName}
+                  onChange={(e) => setSettingsName(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="coop-amount-input" className="block text-xs font-semibold mb-1">
+                    Iuran Bulanan Standar (Rp)
+                  </label>
+                  <input
+                    id="coop-amount-input"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={settingsAmount}
+                    onChange={(e) => setSettingsAmount(sanitizeDecimalDraft(e.target.value))}
+                    placeholder="Contoh: 50000"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="coop-dueday-input" className="block text-xs font-semibold mb-1">
+                    Jatuh Tempo (Tgl 1–28)
+                  </label>
+                  <input
+                    id="coop-dueday-input"
+                    type="number"
+                    required
+                    min={1}
+                    max={28}
+                    step={1}
+                    value={settingsDueDay}
+                    onChange={(e) => setSettingsDueDay(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Perubahan berlaku sebagai acuan iuran dan nama koperasi pada dasbor anggota serta ekspor CSV iuran.
+              </p>
+            </div>
+
+            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 bg-slate-50/70 dark:bg-slate-950/40">
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={() => setShowSettingsModal(false)}
+                className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] disabled:opacity-60 flex items-center gap-1.5"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={pendingAction !== null}
+        title={pendingAction?.title || ''}
+        description={pendingAction?.description || ''}
+        confirmLabel={pendingAction?.confirmLabel || 'Konfirmasi'}
+        tone={pendingAction?.tone || 'danger'}
+        busy={executingAction}
+        reasonLabel={
+          pendingAction?.kind === 'memberStatus'
+            ? pendingAction.status === 'rejected'
+              ? 'Alasan Penolakan (ditampilkan ke pendaftar)'
+              : 'Alasan Pembekuan (ditampilkan ke anggota)'
+            : undefined
+        }
+        reasonValue={pendingAction?.kind === 'memberStatus' ? pendingAction.reason : ''}
+        reasonMaxLength={300}
+        onReasonChange={
+          pendingAction?.kind === 'memberStatus'
+            ? (nextReason) =>
+                setPendingAction((prev) =>
+                  prev && prev.kind === 'memberStatus' ? { ...prev, reason: nextReason } : prev
+                )
+            : undefined
+        }
+        onCancel={() => {
+          if (!executingAction) setPendingAction(null);
+        }}
+        onConfirm={() => void handleConfirmAdminAction()}
+      />
     </div>
   );
 };

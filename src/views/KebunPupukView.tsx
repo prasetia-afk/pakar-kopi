@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   Calculator,
   Check,
   ChevronDown,
   ChevronUp,
+  Download,
   FlaskConical,
   Pencil,
   Plus,
@@ -12,6 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SelectWithManual } from '../components/SelectWithManual';
 import {
   KIOSK_PRODUCTS,
@@ -23,7 +27,7 @@ import {
   inferKioskKeyFromFertilizerName,
 } from '../domain/fertilizerEngine';
 import { assessElevationSuitability, getCultivarById } from '../domain/coffeeCultivars';
-import { formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { downloadTextFile, escapeCsvCell, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
 import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CoffeeBlock,
@@ -43,6 +47,7 @@ interface KebunPupukViewProps {
   onOpenEditBlockModal: () => void;
   onSaveFertilization: (log: FertilizationLog, isNew: boolean) => Promise<void>;
   onDeleteFertilization: (logId: string) => Promise<void>;
+  onToggleArchiveBlock?: (block: CoffeeBlock, nextArchived: boolean) => Promise<void>;
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -71,9 +76,37 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
   onOpenEditBlockModal,
   onSaveFertilization,
   onDeleteFertilization,
+  onToggleArchiveBlock,
 }) => {
+  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
+  const [archivingBlock, setArchivingBlock] = useState(false);
   const currentYear = new Date().getFullYear();
-  const precision = calculatePrecisionCoffeeDose(block, currentYear);
+  const availableFertYears = useMemo(() => {
+    const years = new Set<number>();
+    for (const f of fertilizations) {
+      if (f.date && f.date.length >= 4) {
+        const y = Number(f.date.slice(0, 4));
+        if (Number.isFinite(y) && y > 1990) years.add(y);
+      }
+    }
+    return Array.from(years).sort((a, b) => b - a);
+  }, [fertilizations]);
+  const [fertYearFilter, setFertYearFilter] = useState<number | 'all'>(() =>
+    availableFertYears.length === 0 || availableFertYears.includes(currentYear)
+      ? currentYear
+      : availableFertYears[0]
+  );
+  useEffect(() => {
+    setFertYearFilter((prev) => {
+      if (prev === 'all') return prev;
+      if (availableFertYears.length === 0) return currentYear;
+      if (availableFertYears.includes(prev)) return prev;
+      return availableFertYears.includes(currentYear) ? currentYear : availableFertYears[0];
+    });
+  }, [availableFertYears, currentYear, block.id]);
+
+  const precisionYear = fertYearFilter === 'all' ? currentYear : fertYearFilter;
+  const precision = calculatePrecisionCoffeeDose(block, precisionYear);
   const cultivar = getCultivarById(block.cultivarId);
   const elevSuitability = assessElevationSuitability(cultivar, block.elevationMdpl);
 
@@ -170,6 +203,8 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
   const [fertNotes, setFertNotes] = useState('');
   const [fertError, setFertError] = useState<string | null>(null);
   const [fertSaving, setFertSaving] = useState(false);
+  const [pendingDeleteFert, setPendingDeleteFert] = useState<FertilizationLog | null>(null);
+  const [deletingFert, setDeletingFert] = useState(false);
 
   const getDefaultSackPriceForType = (typeName: string): number => {
     const key = inferKioskKeyFromFertilizerName(typeName);
@@ -219,7 +254,50 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
         fertType
       );
 
-  const realizedTotalKg = fertilizations.reduce((s, f) => s + f.totalKg, 0);
+  const filteredFertilizations = useMemo(() => {
+    const list =
+      fertYearFilter === 'all'
+        ? fertilizations
+        : fertilizations.filter((f) => f.date.startsWith(`${fertYearFilter}-`));
+    return [...list].sort((a, b) => b.date.localeCompare(a.date));
+  }, [fertilizations, fertYearFilter]);
+
+  const realizedTotalKg = filteredFertilizations.reduce((s, f) => s + f.totalKg, 0);
+
+  const handleExportFertCsv = () => {
+    const header = ['Tanggal', 'Tahap', 'Jenis Pupuk', 'Merek', 'Jumlah (kg)', 'Biaya (Rp)', 'Catatan'];
+    const lines = [
+      header.map((h) => escapeCsvCell(h)).join(','),
+      ...filteredFertilizations.map((log) =>
+        [
+          escapeCsvCell(log.date),
+          escapeCsvCell(STAGE_LABELS[log.stageCode] || log.stageCode),
+          escapeCsvCell(log.fertilizerType),
+          escapeCsvCell(log.brandName || ''),
+          String(log.totalKg),
+          String(log.totalCostIdr),
+          escapeCsvCell(log.notes || ''),
+        ].join(',')
+      ),
+    ];
+    const suffix = fertYearFilter === 'all' ? 'semua_tahun' : String(fertYearFilter);
+    downloadTextFile(
+      `pemupukan_${block.blockName.replace(/\s+/g, '_')}_${suffix}.csv`,
+      lines.join('\n'),
+      'text/csv;charset=utf-8'
+    );
+  };
+
+  const handleConfirmDeleteFert = async () => {
+    if (!pendingDeleteFert) return;
+    setDeletingFert(true);
+    try {
+      await onDeleteFertilization(pendingDeleteFert.id);
+      setPendingDeleteFert(null);
+    } finally {
+      setDeletingFert(false);
+    }
+  };
 
   const primaryKioskProducts = KIOSK_PRODUCTS.filter((p) => PRIMARY_KIOSK_KEYS.includes(p.key));
   const secondaryKioskProducts = KIOSK_PRODUCTS.filter((p) => !PRIMARY_KIOSK_KEYS.includes(p.key));
@@ -412,6 +490,33 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {onToggleArchiveBlock && (
+            <button
+              type="button"
+              disabled={archivingBlock}
+              onClick={() => {
+                if (block.isArchived) {
+                  setArchivingBlock(true);
+                  void onToggleArchiveBlock(block, false).finally(() => setArchivingBlock(false));
+                } else {
+                  setConfirmArchiveOpen(true);
+                }
+              }}
+              className="min-h-[40px] px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-semibold hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-1.5 disabled:opacity-60"
+            >
+              {block.isArchived ? (
+                <>
+                  <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
+                  Pulihkan Blok
+                </>
+              ) : (
+                <>
+                  <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                  Arsipkan
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenEditBlockModal}
@@ -430,6 +535,30 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           </button>
         </div>
       </div>
+
+      {block.isArchived && (
+        <div
+          role="status"
+          className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>
+            <strong>Blok ini sedang diarsipkan.</strong> Seluruh riwayat panen, buku kas, dan pemupukan tetap tersimpan aman dan dapat dipulihkan kapan saja.
+          </span>
+          {onToggleArchiveBlock && (
+            <button
+              type="button"
+              disabled={archivingBlock}
+              onClick={() => {
+                setArchivingBlock(true);
+                void onToggleArchiveBlock(block, false).finally(() => setArchivingBlock(false));
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold hover:bg-amber-800 disabled:opacity-60"
+            >
+              {archivingBlock ? 'Memulihkan...' : 'Pulihkan Blok'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Elevation Suitability Note */}
       <div
@@ -985,20 +1114,51 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Target vs Realisasi &amp; Riwayat Pemupukan Blok ({currentYear})
+              Target vs Realisasi &amp; Riwayat Pemupukan Blok ({fertYearFilter === 'all' ? 'Semua Tahun' : fertYearFilter})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              Terealisasi: {formatNumber(realizedTotalKg, 1)} kg dari target {formatNumber(precision.grandTotalChemicalKg, 1)} kg
+              Terealisasi: {formatNumber(realizedTotalKg, 1)} kg dari target tahunan {precisionYear}{' '}
+              {formatNumber(precision.grandTotalChemicalKg, 1)} kg
+              {fertYearFilter === 'all' && availableFertYears.length > 1
+                ? ' (akumulasi lintas tahun)'
+                : ''}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openNewFert}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Tambah Catatan Pupuk
-          </button>
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <select
+              aria-label="Filter tahun riwayat pemupukan"
+              value={String(fertYearFilter)}
+              onChange={(e) => setFertYearFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+              className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+            >
+              {availableFertYears.length === 0 && (
+                <option value={String(currentYear)}>Tahun {currentYear}</option>
+              )}
+              {availableFertYears.map((y) => (
+                <option key={y} value={String(y)}>
+                  Tahun {y}
+                </option>
+              ))}
+              <option value="all">Semua Tahun</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleExportFertCsv}
+              disabled={filteredFertilizations.length === 0}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh CSV Pupuk
+            </button>
+            <button
+              type="button"
+              onClick={openNewFert}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Tambah Catatan Pupuk
+            </button>
+          </div>
         </div>
 
         <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -1010,9 +1170,11 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           />
         </div>
 
-        {fertilizations.length === 0 ? (
+        {filteredFertilizations.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Belum ada catatan realisasi pemupukan pada blok ini.
+            {fertilizations.length === 0
+              ? 'Belum ada catatan realisasi pemupukan pada blok ini.'
+              : `Belum ada catatan realisasi pemupukan pada tahun ${fertYearFilter}.`}
           </p>
         ) : (
           <div className="overflow-x-auto max-h-[290px] overflow-y-auto">
@@ -1028,7 +1190,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {fertilizations.map((log) => (
+                {filteredFertilizations.map((log) => (
                   <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="py-2.5 pr-3 font-mono tabular-nums whitespace-nowrap">{formatShortDate(log.date)}</td>
                     <td className="py-2.5 px-2">{STAGE_LABELS[log.stageCode] || log.stageCode}</td>
@@ -1053,7 +1215,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDeleteFertilization(log.id)}
+                        onClick={() => setPendingDeleteFert(log)}
                         aria-label={`Hapus pemupukan ${log.fertilizerType}`}
                         className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                       >
@@ -1281,6 +1443,43 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      <ConfirmDialog
+        open={pendingDeleteFert !== null}
+        title="Hapus Catatan Pemupukan?"
+        description={
+          pendingDeleteFert
+            ? `Catatan ${pendingDeleteFert.fertilizerType} (${formatShortDate(pendingDeleteFert.date)}, ${formatNumber(pendingDeleteFert.totalKg, 1)} kg) akan dihapus permanen. Pengeluaran kas pemupukan terkait (jika ada) juga akan ikut dihapus.`
+            : ''
+        }
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+        busy={deletingFert}
+        onCancel={() => {
+          if (!deletingFert) setPendingDeleteFert(null);
+        }}
+        onConfirm={() => void handleConfirmDeleteFert()}
+      />
+
+      {onToggleArchiveBlock && (
+        <ConfirmDialog
+          open={confirmArchiveOpen}
+          title="Arsipkan Blok Kebun?"
+          description={`Blok "${block.blockName}" akan ditandai sebagai arsip. Seluruh riwayat panen, buku kas, pemupukan, dan Field Log tetap tersimpan aman dan blok dapat dipulihkan kembali kapan saja.`}
+          confirmLabel="Ya, Arsipkan"
+          tone="warning"
+          busy={archivingBlock}
+          onCancel={() => {
+            if (!archivingBlock) setConfirmArchiveOpen(false);
+          }}
+          onConfirm={() => {
+            setArchivingBlock(true);
+            void onToggleArchiveBlock(block, true)
+              .then(() => setConfirmArchiveOpen(false))
+              .finally(() => setArchivingBlock(false));
+          }}
+        />
       )}
     </div>
   );

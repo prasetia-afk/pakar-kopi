@@ -10,8 +10,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type Query,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import {
@@ -20,7 +24,13 @@ import {
   handleFirestoreError,
 } from './firebase';
 import { isBootstrappedAdminEmail, resolveEffectiveCloudRole } from '../domain/researcherAccess';
-import { isOfflineOrNetworkError } from './offlineWorkspaceCache';
+import {
+  getOutboxStorageKey,
+  isOfflineOrNetworkError,
+  isQuotaExceededError,
+  isServerTimestampNewer,
+  toIsoTimestamp,
+} from './offlineWorkspaceCache';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -46,58 +56,153 @@ import {
 
 export { sanitizeFirestorePayload, sanitizeFirestoreValue };
 
-const OUTBOX_STORAGE_KEY = 'bpk_offline_outbox_v1';
+const LEGACY_OUTBOX_STORAGE_KEY = 'bpk_offline_outbox_v1';
 
-export function readOfflineOutbox(): OfflineOutboxItem[] {
+function migrateLegacyOutboxForUid(uid: string): OfflineOutboxItem[] {
+  if (!uid || typeof localStorage === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const rawLegacy = localStorage.getItem(LEGACY_OUTBOX_STORAGE_KEY);
+    if (!rawLegacy) return [];
+    const parsed = JSON.parse(rawLegacy);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      localStorage.removeItem(LEGACY_OUTBOX_STORAGE_KEY);
+      return [];
+    }
+    const mine: OfflineOutboxItem[] = [];
+    const others: OfflineOutboxItem[] = [];
+    for (const item of parsed as OfflineOutboxItem[]) {
+      const payloadOwner =
+        item?.payload && typeof item.payload === 'object' && typeof item.payload.ownerUid === 'string'
+          ? item.payload.ownerUid
+          : undefined;
+      const belongsToUser =
+        item?.ownerUid === uid ||
+        payloadOwner === uid ||
+        (item?.collectionPath === 'users' && item?.docId === uid);
+      if (belongsToUser) {
+        mine.push({ ...item, ownerUid: uid });
+      } else {
+        others.push(item);
+      }
+    }
+    if (others.length === 0) {
+      localStorage.removeItem(LEGACY_OUTBOX_STORAGE_KEY);
+    } else if (mine.length > 0) {
+      localStorage.setItem(LEGACY_OUTBOX_STORAGE_KEY, JSON.stringify(others));
+    }
+    return mine;
   } catch {
     return [];
   }
 }
 
-export function writeOfflineOutbox(items: OfflineOutboxItem[]): void {
+export function readOfflineOutbox(uid?: string): OfflineOutboxItem[] {
+  if (typeof localStorage === 'undefined') return [];
+  if (!uid) return [];
+  const key = getOutboxStorageKey(uid);
   try {
-    localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(items));
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const current = Array.isArray(parsed) ? (parsed as OfflineOutboxItem[]) : [];
+    const migrated = migrateLegacyOutboxForUid(uid);
+    if (migrated.length > 0) {
+      const merged = [...current, ...migrated];
+      writeOfflineOutbox(merged, uid);
+      return merged;
+    }
+    return current;
   } catch {
-    // ignore storage quota errors
+    return [];
   }
 }
 
-export function enqueueOfflineItem(item: Omit<OfflineOutboxItem, 'id' | 'createdAtIso'>): OfflineOutboxItem[] {
-  const cur = readOfflineOutbox();
+export function writeOfflineOutbox(
+  items: OfflineOutboxItem[],
+  uid?: string
+): { ok: boolean; storageFull?: boolean } {
+  if (typeof localStorage === 'undefined' || !uid) return { ok: false };
+  const key = getOutboxStorageKey(uid);
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(items));
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, storageFull: isQuotaExceededError(err) };
+  }
+}
+
+export function enqueueOfflineItem(
+  item: Omit<OfflineOutboxItem, 'id' | 'createdAtIso'>,
+  uid?: string
+): OfflineOutboxItem[] {
+  const effectiveUid =
+    uid ||
+    item.ownerUid ||
+    (typeof item.payload?.ownerUid === 'string' ? item.payload.ownerUid : '') ||
+    '';
+  if (!effectiveUid) {
+    throw new Error('Tidak dapat menyimpan antrean offline tanpa identitas akun aktif.');
+  }
+  const cur = readOfflineOutbox(effectiveUid);
   const next: OfflineOutboxItem[] = [
     ...cur,
     {
       ...item,
+      ownerUid: effectiveUid,
       payload: sanitizeFirestorePayload(item.payload),
       id: `outbox_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       createdAtIso: new Date().toISOString(),
     },
   ];
-  writeOfflineOutbox(next);
+  const res = writeOfflineOutbox(next, effectiveUid);
+  if (!res.ok) {
+    throw new Error(
+      res.storageFull
+        ? 'Penyimpanan lokal perangkat penuh sehingga catatan offline tidak dapat disimpan. Hapus cache browser atau sinkronkan saat online.'
+        : 'Gagal menyimpan catatan ke antrean offline perangkat.'
+    );
+  }
   return next;
 }
 
-export async function flushOfflineOutbox(): Promise<{
+export function discardOfflineOutboxItem(itemId: string, uid: string): OfflineOutboxItem[] {
+  const next = readOfflineOutbox(uid).filter((i) => i.id !== itemId);
+  writeOfflineOutbox(next, uid);
+  return next;
+}
+
+export function clearConflictedOutboxItems(uid: string): OfflineOutboxItem[] {
+  const next = readOfflineOutbox(uid).filter((i) => !i.conflictReason);
+  writeOfflineOutbox(next, uid);
+  return next;
+}
+
+export async function flushOfflineOutbox(uid: string): Promise<{
   flushed: number;
   remaining: OfflineOutboxItem[];
+  conflicts: OfflineOutboxItem[];
   permissionDenied: boolean;
 }> {
-  const items = readOfflineOutbox();
+  const items = readOfflineOutbox(uid);
   if (items.length === 0 || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-    return { flushed: 0, remaining: items, permissionDenied: false };
+    return { flushed: 0, remaining: items, conflicts: items.filter((x) => Boolean(x.conflictReason)), permissionDenied: false };
   }
   const remaining: OfflineOutboxItem[] = [];
+  const conflicts: OfflineOutboxItem[] = [];
   let flushed = 0;
   let permissionDenied = false;
 
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     if (permissionDenied) {
+      remaining.push(item);
+      continue;
+    }
+    if (item.conflictReason) {
+      conflicts.push(item);
       remaining.push(item);
       continue;
     }
@@ -110,9 +215,34 @@ export async function flushOfflineOutbox(): Promise<{
         item.collectionPath.endsWith('/hotspot_trees') ||
         isUserProfileDoc ||
         isDueDoc;
+
       if (item.action === 'delete') {
         await deleteDoc(ref);
       } else if (item.action === 'update') {
+        // Optimistic conflict detection when the document tracks updatedAt
+        if (needsUpdatedAt && item.baseUpdatedAtIso) {
+          try {
+            const serverSnap = await getDocFromServer(ref);
+            if (serverSnap.exists()) {
+              const serverUpdatedAt = serverSnap.data()?.updatedAt;
+              if (isServerTimestampNewer(serverUpdatedAt, item.baseUpdatedAtIso)) {
+                const flagged: OfflineOutboxItem = {
+                  ...item,
+                  conflictReason:
+                    'Data di cloud telah diubah perangkat lain atau admin saat Anda offline. Perubahan lokal ditahan agar tidak menimpa data terbaru.',
+                };
+                conflicts.push(flagged);
+                remaining.push(flagged);
+                continue;
+              }
+            }
+          } catch (checkErr) {
+            if (isOfflineOrNetworkError(checkErr)) {
+              remaining.push(item);
+              continue;
+            }
+          }
+        }
         const cleaned = resolveOutboxPayload(item.payload, 'update', deleteField());
         await updateDoc(ref, {
           ...cleaned,
@@ -136,8 +266,57 @@ export async function flushOfflineOutbox(): Promise<{
     }
   }
 
-  writeOfflineOutbox(remaining);
-  return { flushed, remaining, permissionDenied };
+  writeOfflineOutbox(remaining, uid);
+  return { flushed, remaining, conflicts, permissionDenied };
+}
+
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const safeConc = Math.max(1, Math.min(concurrency, items.length || 1));
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const runners = Array.from({ length: safeConc }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function fetchAllPaginated<T>(
+  baseQuery: Query<DocumentData>,
+  pageSize: number,
+  maxPages: number,
+  mapDoc: (d: QueryDocumentSnapshot<DocumentData>) => T
+): Promise<{ items: T[]; truncated: boolean }> {
+  const items: T[] = [];
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const pagedQuery: Query<DocumentData> = lastDoc
+      ? query(baseQuery, startAfter(lastDoc), limit(pageSize))
+      : query(baseQuery, limit(pageSize));
+    const snap = await getDocs(pagedQuery);
+    for (const d of snap.docs) {
+      items.push(mapDoc(d));
+    }
+    if (snap.docs.length < pageSize) {
+      return { items, truncated: false };
+    }
+    lastDoc = snap.docs[snap.docs.length - 1];
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
+  }
+
+  return { items, truncated };
 }
 
 export async function fetchFreshCloudUserProfileFromServer(uid: string): Promise<UserProfile | null> {
@@ -243,20 +422,28 @@ export async function updateOwnUserProfile(
 export async function adminUpdateMemberStatus(
   targetUid: string,
   approvalStatus: UserProfile['approvalStatus'],
-  rejectionReason?: string
+  rejectionReason?: string,
+  actorUid?: string,
+  baseUpdatedAt?: unknown
 ): Promise<void> {
   const payload = {
     approvalStatus,
     ...(rejectionReason !== undefined ? { rejectionReason } : {}),
   };
+  const baseUpdatedAtIso = toIsoTimestamp(baseUpdatedAt);
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueueOfflineItem({
-      collectionPath: 'users',
-      docId: targetUid,
-      action: 'update',
-      payload,
-      label: `Status anggota (${approvalStatus})`,
-    });
+    enqueueOfflineItem(
+      {
+        ownerUid: actorUid,
+        collectionPath: 'users',
+        docId: targetUid,
+        action: 'update',
+        payload,
+        label: `Status anggota (${approvalStatus})`,
+        ...(baseUpdatedAtIso ? { baseUpdatedAtIso } : {}),
+      },
+      actorUid
+    );
     return;
   }
   try {
@@ -265,14 +452,19 @@ export async function adminUpdateMemberStatus(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    if (isOfflineOrNetworkError(error)) {
-      enqueueOfflineItem({
-        collectionPath: 'users',
-        docId: targetUid,
-        action: 'update',
-        payload,
-        label: `Status anggota (${approvalStatus})`,
-      });
+    if (isOfflineOrNetworkError(error) && actorUid) {
+      enqueueOfflineItem(
+        {
+          ownerUid: actorUid,
+          collectionPath: 'users',
+          docId: targetUid,
+          action: 'update',
+          payload,
+          label: `Status anggota (${approvalStatus})`,
+          ...(baseUpdatedAtIso ? { baseUpdatedAtIso } : {}),
+        },
+        actorUid
+      );
       return;
     }
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
@@ -326,7 +518,10 @@ export async function loadCloudCoopBundle(
   dues: CoopDueRecord[];
   members: UserProfile[];
   blocks: CoffeeBlock[];
+  truncatedCollections: string[];
 }> {
+  const truncatedCollections: string[] = [];
+
   let settings: CoopSettings = DEMO_COOP_SETTINGS;
   try {
     const settingsSnap = await getDoc(doc(db, 'coop_settings', 'default'));
@@ -339,25 +534,31 @@ export async function loadCloudCoopBundle(
 
   let announcements: CoopAnnouncement[] = [];
   try {
-    const annSnap = await getDocs(query(collection(db, 'coop_announcements'), limit(50)));
-    announcements = annSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<CoopAnnouncement, 'id'>),
-    }));
+    const annRes = await fetchAllPaginated<CoopAnnouncement>(
+      collection(db, 'coop_announcements'),
+      100,
+      5,
+      (d) => ({ id: d.id, ...(d.data() as Omit<CoopAnnouncement, 'id'>) })
+    );
+    announcements = annRes.items;
+    if (annRes.truncated) truncatedCollections.push('pengumuman koperasi');
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'coop_announcements');
   }
 
   let dues: CoopDueRecord[] = [];
   try {
-    const duesQuery = isAdmin
-      ? query(collection(db, 'coop_dues'), limit(200))
-      : query(collection(db, 'coop_dues'), where('memberUid', '==', uid), limit(50));
-    const duesSnap = await getDocs(duesQuery);
-    dues = duesSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<CoopDueRecord, 'id'>),
-    }));
+    const duesBase = isAdmin
+      ? collection(db, 'coop_dues')
+      : query(collection(db, 'coop_dues'), where('memberUid', '==', uid));
+    const duesRes = await fetchAllPaginated<CoopDueRecord>(
+      duesBase,
+      isAdmin ? 300 : 100,
+      isAdmin ? 15 : 5,
+      (d) => ({ id: d.id, ...(d.data() as Omit<CoopDueRecord, 'id'>) })
+    );
+    dues = duesRes.items;
+    if (duesRes.truncated) truncatedCollections.push('riwayat iuran kas');
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'coop_dues');
   }
@@ -365,8 +566,14 @@ export async function loadCloudCoopBundle(
   let members: UserProfile[] = [];
   if (isAdmin) {
     try {
-      const memSnap = await getDocs(query(collection(db, 'users'), limit(100)));
-      members = memSnap.docs.map((d) => d.data() as UserProfile);
+      const memRes = await fetchAllPaginated<UserProfile>(
+        collection(db, 'users'),
+        200,
+        10,
+        (d) => d.data() as UserProfile
+      );
+      members = memRes.items;
+      if (memRes.truncated) truncatedCollections.push('daftar anggota');
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'users');
     }
@@ -374,19 +581,58 @@ export async function loadCloudCoopBundle(
 
   let blocks: CoffeeBlock[] = [];
   try {
-    const blocksQuery = isAdmin
-      ? query(collection(db, 'blocks'), limit(100))
-      : query(collection(db, 'blocks'), where('ownerUid', '==', uid), limit(50));
-    const blockSnap = await getDocs(blocksQuery);
-    blocks = blockSnap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<CoffeeBlock, 'id'>),
-    }));
+    const blocksBase = isAdmin
+      ? collection(db, 'blocks')
+      : query(collection(db, 'blocks'), where('ownerUid', '==', uid));
+    const blockRes = await fetchAllPaginated<CoffeeBlock>(
+      blocksBase,
+      200,
+      isAdmin ? 10 : 5,
+      (d) => ({ id: d.id, ...(d.data() as Omit<CoffeeBlock, 'id'>) })
+    );
+    blocks = blockRes.items;
+    if (blockRes.truncated) truncatedCollections.push('daftar blok kebun');
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'blocks');
   }
 
-  return { settings, announcements, dues, members, blocks };
+  return { settings, announcements, dues, members, blocks, truncatedCollections };
+}
+
+async function fetchBlockSubcollection<T>(blockId: string, sub: string): Promise<{ items: T[]; truncated: boolean }> {
+  try {
+    return await fetchAllPaginated<T>(
+      collection(db, `blocks/${blockId}/${sub}`),
+      250,
+      10,
+      (d) => ({ id: d.id, ...d.data() }) as T
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `blocks/${blockId}/${sub}`);
+  }
+}
+
+export async function loadCloudBlockSummaryDetails(blockId: string): Promise<{
+  harvests: HarvestLog[];
+  cashbook: CashbookEntry[];
+  fieldLogs: FieldLog[];
+  truncated: string[];
+}> {
+  const [harvRes, cashRes, flogRes] = await Promise.all([
+    fetchBlockSubcollection<HarvestLog>(blockId, 'harvest_logs'),
+    fetchBlockSubcollection<CashbookEntry>(blockId, 'cashbook_entries'),
+    fetchBlockSubcollection<FieldLog>(blockId, 'field_logs'),
+  ]);
+  const truncated: string[] = [];
+  if (harvRes.truncated) truncated.push('panen');
+  if (cashRes.truncated) truncated.push('buku kas');
+  if (flogRes.truncated) truncated.push('field log');
+  return {
+    harvests: harvRes.items,
+    cashbook: cashRes.items,
+    fieldLogs: flogRes.items,
+    truncated,
+  };
 }
 
 export async function loadCloudBlockDetails(blockId: string): Promise<{
@@ -395,39 +641,55 @@ export async function loadCloudBlockDetails(blockId: string): Promise<{
   cashbook: CashbookEntry[];
   fieldLogs: FieldLog[];
   hotspots: HotspotTree[];
+  truncated: string[];
 }> {
-  const fetchSub = async <T>(sub: string): Promise<T[]> => {
-    try {
-      const snap = await getDocs(query(collection(db, `blocks/${blockId}/${sub}`), limit(500)));
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, `blocks/${blockId}/${sub}`);
-    }
-  };
-
-  const [fertilizations, harvests, cashbook, fieldLogs, hotspots] = await Promise.all([
-    fetchSub<FertilizationLog>('fertilization_logs'),
-    fetchSub<HarvestLog>('harvest_logs'),
-    fetchSub<CashbookEntry>('cashbook_entries'),
-    fetchSub<FieldLog>('field_logs'),
-    fetchSub<HotspotTree>('hotspot_trees'),
+  const [fertRes, harvRes, cashRes, flogRes, hsRes] = await Promise.all([
+    fetchBlockSubcollection<FertilizationLog>(blockId, 'fertilization_logs'),
+    fetchBlockSubcollection<HarvestLog>(blockId, 'harvest_logs'),
+    fetchBlockSubcollection<CashbookEntry>(blockId, 'cashbook_entries'),
+    fetchBlockSubcollection<FieldLog>(blockId, 'field_logs'),
+    fetchBlockSubcollection<HotspotTree>(blockId, 'hotspot_trees'),
   ]);
+  const truncated: string[] = [];
+  if (fertRes.truncated) truncated.push('pemupukan');
+  if (harvRes.truncated) truncated.push('panen');
+  if (cashRes.truncated) truncated.push('buku kas');
+  if (flogRes.truncated) truncated.push('field log');
+  if (hsRes.truncated) truncated.push('hotspot');
 
-  return { fertilizations, harvests, cashbook, fieldLogs, hotspots };
+  return {
+    fertilizations: fertRes.items,
+    harvests: harvRes.items,
+    cashbook: cashRes.items,
+    fieldLogs: flogRes.items,
+    hotspots: hsRes.items,
+    truncated,
+  };
 }
 
-export async function saveCloudBlock(block: CoffeeBlock, isNew: boolean): Promise<void> {
-  const { id, createdAt: _c, updatedAt: _u, ...rest } = block;
+export async function saveCloudBlock(
+  block: CoffeeBlock,
+  isNew: boolean,
+  actorUid?: string
+): Promise<void> {
+  const { id, createdAt: _c, updatedAt: prevUpdatedAt, ...rest } = block;
   const outboxPayload = buildBlockWritePayload(rest, { isNew, forOutbox: true });
+  const queueUid = actorUid || block.ownerUid;
+  const baseUpdatedAtIso = !isNew ? toIsoTimestamp(prevUpdatedAt) : undefined;
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueueOfflineItem({
-      collectionPath: 'blocks',
-      docId: id,
-      action: isNew ? 'set' : 'update',
-      payload: outboxPayload,
-      label: `${isNew ? 'Daftar' : 'Perbarui'} blok ${block.blockName}`,
-    });
+    enqueueOfflineItem(
+      {
+        ownerUid: queueUid,
+        collectionPath: 'blocks',
+        docId: id,
+        action: isNew ? 'set' : 'update',
+        payload: outboxPayload,
+        label: `${isNew ? 'Daftar' : 'Perbarui'} blok ${block.blockName}`,
+        ...(baseUpdatedAtIso ? { baseUpdatedAtIso } : {}),
+      },
+      queueUid
+    );
     return;
   }
 
@@ -452,13 +714,18 @@ export async function saveCloudBlock(block: CoffeeBlock, isNew: boolean): Promis
     }
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
-      enqueueOfflineItem({
-        collectionPath: 'blocks',
-        docId: id,
-        action: isNew ? 'set' : 'update',
-        payload: outboxPayload,
-        label: `${isNew ? 'Daftar' : 'Perbarui'} blok ${block.blockName}`,
-      });
+      enqueueOfflineItem(
+        {
+          ownerUid: queueUid,
+          collectionPath: 'blocks',
+          docId: id,
+          action: isNew ? 'set' : 'update',
+          payload: outboxPayload,
+          label: `${isNew ? 'Daftar' : 'Perbarui'} blok ${block.blockName}`,
+          ...(baseUpdatedAtIso ? { baseUpdatedAtIso } : {}),
+        },
+        queueUid
+      );
       return;
     }
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `blocks/${id}`);
@@ -471,9 +738,12 @@ export async function saveCloudSubDoc(
   docId: string,
   payload: Record<string, unknown>,
   label: string,
-  isNew = true
+  isNew = true,
+  actorUid?: string
 ): Promise<void> {
   const path = `blocks/${blockId}/${subcollection}`;
+  const baseUpdatedAtIso = !isNew ? toIsoTimestamp(payload.updatedAt) : undefined;
+  const queueUid = actorUid || (typeof payload.ownerUid === 'string' ? payload.ownerUid : '');
   const cleanPayload = normalizeIntegerFields(sanitizeFirestorePayload(payload));
   delete cleanPayload.id;
   delete cleanPayload.createdAt;
@@ -483,13 +753,18 @@ export async function saveCloudSubDoc(
     const outboxPayload = isNew
       ? cleanPayload
       : (({ ownerUid: _o, blockId: _b, rowIndex: _r, treeIndex: _t, ...updatable }) => updatable)(cleanPayload);
-    enqueueOfflineItem({
-      collectionPath: path,
-      docId,
-      action: isNew ? 'set' : 'update',
-      payload: outboxPayload,
-      label,
-    });
+    enqueueOfflineItem(
+      {
+        ownerUid: queueUid,
+        collectionPath: path,
+        docId,
+        action: isNew ? 'set' : 'update',
+        payload: outboxPayload,
+        label,
+        ...(baseUpdatedAtIso ? { baseUpdatedAtIso } : {}),
+      },
+      queueUid
+    );
     return;
   }
 
@@ -513,13 +788,18 @@ export async function saveCloudSubDoc(
       const outboxPayload = isNew
         ? cleanPayload
         : (({ ownerUid: _o, blockId: _b, rowIndex: _r, treeIndex: _t, ...updatable }) => updatable)(cleanPayload);
-      enqueueOfflineItem({
-        collectionPath: path,
-        docId,
-        action: isNew ? 'set' : 'update',
-        payload: outboxPayload,
-        label,
-      });
+      enqueueOfflineItem(
+        {
+          ownerUid: queueUid,
+          collectionPath: path,
+          docId,
+          action: isNew ? 'set' : 'update',
+          payload: outboxPayload,
+          label,
+          ...(baseUpdatedAtIso ? { baseUpdatedAtIso } : {}),
+        },
+        queueUid
+      );
       return;
     }
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `${path}/${docId}`);
@@ -530,30 +810,39 @@ export async function deleteCloudSubDoc(
   blockId: string,
   subcollection: 'fertilization_logs' | 'harvest_logs' | 'cashbook_entries' | 'field_logs' | 'hotspot_trees',
   docId: string,
-  label: string
+  label: string,
+  actorUid?: string
 ): Promise<void> {
   const path = `blocks/${blockId}/${subcollection}`;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueueOfflineItem({
-      collectionPath: path,
-      docId,
-      action: 'delete',
-      payload: {},
-      label,
-    });
-    return;
-  }
-  try {
-    await deleteDoc(doc(db, path, docId));
-  } catch (error) {
-    if (isOfflineOrNetworkError(error)) {
-      enqueueOfflineItem({
+  if (typeof navigator !== 'undefined' && !navigator.onLine && actorUid) {
+    enqueueOfflineItem(
+      {
+        ownerUid: actorUid,
         collectionPath: path,
         docId,
         action: 'delete',
         payload: {},
         label,
-      });
+      },
+      actorUid
+    );
+    return;
+  }
+  try {
+    await deleteDoc(doc(db, path, docId));
+  } catch (error) {
+    if (isOfflineOrNetworkError(error) && actorUid) {
+      enqueueOfflineItem(
+        {
+          ownerUid: actorUid,
+          collectionPath: path,
+          docId,
+          action: 'delete',
+          payload: {},
+          label,
+        },
+        actorUid
+      );
       return;
     }
     handleFirestoreError(error, OperationType.DELETE, `${path}/${docId}`);
@@ -572,13 +861,17 @@ export async function saveCloudDue(due: CoopDueRecord, adminUid: string): Promis
     updatedBy: adminUid,
   };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    enqueueOfflineItem({
-      collectionPath: 'coop_dues',
-      docId: due.id,
-      action: 'set',
-      payload,
-      label: `Iuran ${payload.month}/${payload.year}`,
-    });
+    enqueueOfflineItem(
+      {
+        ownerUid: adminUid,
+        collectionPath: 'coop_dues',
+        docId: due.id,
+        action: 'set',
+        payload,
+        label: `Iuran ${payload.month}/${payload.year}`,
+      },
+      adminUid
+    );
     return;
   }
   try {
@@ -588,13 +881,17 @@ export async function saveCloudDue(due: CoopDueRecord, adminUid: string): Promis
     });
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
-      enqueueOfflineItem({
-        collectionPath: 'coop_dues',
-        docId: due.id,
-        action: 'set',
-        payload,
-        label: `Iuran ${payload.month}/${payload.year}`,
-      });
+      enqueueOfflineItem(
+        {
+          ownerUid: adminUid,
+          collectionPath: 'coop_dues',
+          docId: due.id,
+          action: 'set',
+          payload,
+          label: `Iuran ${payload.month}/${payload.year}`,
+        },
+        adminUid
+      );
       return;
     }
     handleFirestoreError(error, OperationType.WRITE, `coop_dues/${due.id}`);
@@ -637,3 +934,21 @@ export async function deleteCloudAnnouncement(id: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, `coop_announcements/${id}`);
   }
 }
+
+export async function saveCloudCoopSettings(settings: CoopSettings, actorUid: string): Promise<void> {
+  const payload = {
+    coopName: settings.coopName.trim().slice(0, 150),
+    defaultMonthlyAmountIdr: Math.max(0, Math.min(50000000, Math.round(settings.defaultMonthlyAmountIdr))),
+    dueDayOfMonth: Math.max(1, Math.min(28, Math.round(settings.dueDayOfMonth))),
+    updatedBy: actorUid,
+  };
+  try {
+    await setDoc(doc(db, 'coop_settings', 'default'), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'coop_settings/default');
+  }
+}
+

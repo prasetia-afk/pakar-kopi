@@ -631,3 +631,207 @@ test('manual input values work cleanly across cultivar lookup, harvest conversio
   assert.equal(customTank.dosePerTank, 50);
   assert.equal(customTank.estimatedTanksPerHa, 16);
 });
+
+import {
+  getAvailableFinancialYears,
+  resolveDefaultPeriodYear,
+  summarizeBlockFinancialsByYear,
+} from './harvestCashbookEngine';
+import {
+  getOutboxStorageKey,
+  isServerTimestampNewer,
+  toIsoTimestamp,
+} from '../lib/offlineWorkspaceCache';
+
+test('year-filtered KPI helpers prevent silent multi-year summation', () => {
+  const harvests = [
+    {
+      id: 'h25',
+      ownerUid: 'u1',
+      blockId: 'b1',
+      date: '2025-07-01',
+      cherryKg: 400,
+      redCherryPercent: 90,
+      processMethod: 'full_washed' as const,
+      greenBeanKg: 72,
+      grossRevenueIdr: 7200000,
+    },
+    {
+      id: 'h26',
+      ownerUid: 'u1',
+      blockId: 'b1',
+      date: '2026-07-01',
+      cherryKg: 600,
+      redCherryPercent: 95,
+      processMethod: 'full_washed' as const,
+      greenBeanKg: 110,
+      grossRevenueIdr: 11000000,
+    },
+  ];
+  const cashbook = [
+    {
+      id: 'c25',
+      ownerUid: 'u1',
+      blockId: 'b1',
+      date: '2025-07-01',
+      type: 'expense' as const,
+      category: 'Tenaga Petik',
+      description: 'Upah 2025',
+      amountIdr: 2000000,
+    },
+    {
+      id: 'c26',
+      ownerUid: 'u1',
+      blockId: 'b1',
+      date: '2026-07-01',
+      type: 'expense' as const,
+      category: 'Tenaga Petik',
+      description: 'Upah 2026',
+      amountIdr: 3300000,
+    },
+  ];
+
+  const years = getAvailableFinancialYears(harvests, cashbook);
+  assert.deepEqual(years, [2026, 2025]);
+  assert.equal(resolveDefaultPeriodYear(years, 2026), 2026);
+  assert.equal(resolveDefaultPeriodYear(years, 2027), 2026);
+  assert.equal(resolveDefaultPeriodYear([], 2026), 2026);
+
+  const s2026 = summarizeBlockFinancialsByYear(1.0, harvests, cashbook, 2026);
+  assert.equal(s2026.totalGreenBeanKg, 110);
+  assert.equal(s2026.totalExpenseIdr, 3300000);
+  assert.equal(s2026.hppPerKgGreenBean, 30000);
+
+  const sAll = summarizeBlockFinancialsByYear(1.0, harvests, cashbook, 'all');
+  assert.equal(sAll.totalGreenBeanKg, 182);
+  assert.equal(sAll.totalExpenseIdr, 5300000);
+});
+
+test('offline outbox storage keys isolate accounts and conflict timestamp checks detect newer server writes', () => {
+  assert.notEqual(getOutboxStorageKey('uid-farmer-a'), getOutboxStorageKey('uid-farmer-b'));
+  assert.ok(getOutboxStorageKey('uid-farmer-a').includes('uid-farmer-a'));
+
+  const baseIso = '2026-12-19T10:00:00.000Z';
+  const newerFsTs = { toDate: () => new Date('2026-12-19T10:05:00.000Z') };
+  const olderFsTs = { toDate: () => new Date('2026-12-19T09:59:00.000Z') };
+  const secondsObj = { seconds: Math.floor(Date.parse('2026-12-19T10:02:00.000Z') / 1000) };
+
+  assert.equal(toIsoTimestamp(newerFsTs), '2026-12-19T10:05:00.000Z');
+  assert.equal(toIsoTimestamp(secondsObj), '2026-12-19T10:02:00.000Z');
+  assert.equal(isServerTimestampNewer(newerFsTs, baseIso), true);
+  assert.equal(isServerTimestampNewer(olderFsTs, baseIso), false);
+  assert.equal(isServerTimestampNewer(undefined, baseIso), false);
+  assert.equal(isServerTimestampNewer(newerFsTs, undefined), false);
+});
+
+import { escapeCsvCell, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { buildResearchBenchmarkCsv } from './coopAnalyticsEngine';
+
+test('todayIsoDate and formatShortDate handle local calendar dates without UTC drift', () => {
+  const earlyLocalMorning = new Date(2026, 0, 5, 0, 30);
+  assert.equal(todayIsoDate(earlyLocalMorning), '2026-01-05');
+
+  const formatted = formatShortDate('2026-12-19');
+  assert.ok(formatted.includes('19'), `Expected day 19 in formatted date: ${formatted}`);
+  assert.ok(formatted.includes('2026'), `Expected year 2026 in formatted date: ${formatted}`);
+  assert.equal(formatShortDate(''), '-');
+});
+
+test('escapeCsvCell neutralizes spreadsheet formula injection and escapes quotes', () => {
+  assert.equal(escapeCsvCell('=SUM(A1:A2)'), '"\'=SUM(A1:A2)"');
+  assert.equal(escapeCsvCell('+123'), '"\'+123"');
+  assert.equal(escapeCsvCell('-200'), '"\'-200"');
+  assert.equal(escapeCsvCell('@cmd'), '"\'@cmd"');
+  assert.equal(escapeCsvCell('\tfoo'), '"\'\tfoo"');
+  assert.equal(escapeCsvCell('Blok "Utara"'), '"Blok ""Utara"""');
+  assert.equal(escapeCsvCell(null), '""');
+});
+
+test('buildDuesCsv and buildResearchBenchmarkCsv neutralize formula-like names', () => {
+  const evilMember = {
+    ...DEMO_USERS[0],
+    uid: 'u-evil',
+    fullName: '=HYPERLINK("http://evil.test","Klik")',
+    villageName: '@desa',
+  };
+  const duesCsv = buildDuesCsv([evilMember], [], 2026, 50000, 2026, 12);
+  assert.ok(duesCsv.includes('"\'=HYPERLINK(""http://evil.test"",""Klik"")"'));
+  assert.ok(duesCsv.includes('"\'@desa"'));
+
+  const evilBlock = {
+    ...DEMO_BLOCKS[0],
+    blockName: '+Blok A',
+    farmerName: '-Petani B',
+  };
+  const bench = buildResearchBenchmark([evilBlock], {}, {}, {}, 'all');
+  const benchCsv = buildResearchBenchmarkCsv(bench.rows);
+  assert.ok(benchCsv.includes('"\'+Blok A"'));
+  assert.ok(benchCsv.includes('"\'-Petani B"'));
+  assert.ok(benchCsv.includes('Produktivitas (kg GB/ha)'));
+});
+
+import {
+  validateAnnouncementInput,
+  validateCoopSettingsInput,
+  validateUserProfileInput,
+} from './coopAnalyticsEngine';
+
+test('coop settings, user profile, and announcement validators mirror Firestore rules limits', () => {
+  assert.equal(
+    validateCoopSettingsInput({ coopName: 'A', defaultMonthlyAmountIdr: 50000, dueDayOfMonth: 10 }).ok,
+    false
+  );
+  assert.equal(
+    validateCoopSettingsInput({ coopName: 'Koperasi Kopi Gayo', defaultMonthlyAmountIdr: 50000, dueDayOfMonth: 29 }).ok,
+    false
+  );
+  assert.equal(
+    validateCoopSettingsInput({ coopName: 'Koperasi Kopi Gayo', defaultMonthlyAmountIdr: -1, dueDayOfMonth: 10 }).ok,
+    false
+  );
+  const validSettings = validateCoopSettingsInput({
+    coopName: '  Koperasi Kopi Gayo  ',
+    defaultMonthlyAmountIdr: 50000.4,
+    dueDayOfMonth: 15.2,
+  });
+  assert.equal(validSettings.ok, true);
+  assert.deepEqual(validSettings.sanitized, {
+    coopName: 'Koperasi Kopi Gayo',
+    defaultMonthlyAmountIdr: 50000,
+    dueDayOfMonth: 15,
+  });
+
+  assert.equal(validateUserProfileInput({ fullName: '   ' }).ok, false);
+  assert.equal(validateUserProfileInput({ fullName: 'x'.repeat(121) }).ok, false);
+  const validProfile = validateUserProfileInput({
+    fullName: '  Budi Santoso ',
+    villageName: '  Arul Badak ',
+    farmerGroup: ' Poktan Sejahtera ',
+  });
+  assert.equal(validProfile.ok, true);
+  assert.deepEqual(validProfile.sanitized, {
+    fullName: 'Budi Santoso',
+    villageName: 'Arul Badak',
+    farmerGroup: 'Poktan Sejahtera',
+  });
+
+  assert.equal(
+    validateAnnouncementInput({ title: 'Hi', body: 'Isi lengkap pengumuman', category: 'info' }).ok,
+    false
+  );
+  assert.equal(
+    validateAnnouncementInput({ title: 'Rapat Rutin', body: 'Isi', category: 'x' }).ok,
+    false
+  );
+  const validAnn = validateAnnouncementInput({
+    title: '  Rapat Rutin  ',
+    body: '  Membahas jadwal panen raya. ',
+    category: '  jadwal ',
+    targetGroup: ' Poktan A ',
+  });
+  assert.equal(validAnn.ok, true);
+  assert.equal(validAnn.sanitized?.targetGroup, 'Poktan A');
+});
+
+
+

@@ -8,6 +8,7 @@ import type {
   UserProfile,
 } from '../types/coffee';
 import { summarizeBlockFinancials } from './harvestCashbookEngine';
+import { escapeCsvCell } from '../utils/formatters';
 
 export const MONTH_FULL_ID = [
   'Januari',
@@ -189,17 +190,17 @@ export function buildDuesCsv(
   currentMonth: number
 ): string {
   const header = ['UID', 'Nama', 'Desa', 'Kelompok Tani', 'Status Akun', ...MONTH_FULL_ID, 'Total Dibayar (Rp)'];
-  const lines = [header.join(',')];
+  const lines = [header.map((h) => escapeCsvCell(h)).join(',')];
 
   for (const m of members) {
     const evalRes = evaluateMemberDues(m.uid, dues, year, defaultAmountIdr, currentYear, currentMonth);
     const cols = [
-      `"${m.uid}"`,
-      `"${(m.fullName || m.displayName || '').replace(/"/g, '""')}"`,
-      `"${(m.villageName || '').replace(/"/g, '""')}"`,
-      `"${(m.farmerGroup || '').replace(/"/g, '""')}"`,
-      `"${m.approvalStatus}"`,
-      ...evalRes.cells.map((c) => (c.state === 'paid' ? 'Lunas' : c.state === 'overdue' ? 'Tunggak' : 'Belum')),
+      escapeCsvCell(m.uid),
+      escapeCsvCell(m.fullName || m.displayName || ''),
+      escapeCsvCell(m.villageName || ''),
+      escapeCsvCell(m.farmerGroup || ''),
+      escapeCsvCell(m.approvalStatus),
+      ...evalRes.cells.map((c) => escapeCsvCell(c.state === 'paid' ? 'Lunas' : c.state === 'overdue' ? 'Tunggak' : 'Belum')),
       String(evalRes.totalPaidYearIdr),
     ];
     lines.push(cols.join(','));
@@ -207,3 +208,163 @@ export function buildDuesCsv(
 
   return lines.join('\n');
 }
+
+export function buildResearchBenchmarkCsv(rows: BlockBenchmarkRow[]): string {
+  const header = [
+    'Blok Kebun',
+    'Petani',
+    'Desa',
+    'Kelompok Tani',
+    'Spesies',
+    'Luas (ha)',
+    'Elevasi (mdpl)',
+    'Program Perlakuan',
+    'Cherry Segar (kg)',
+    'Green Bean 12,5% (kg)',
+    'Produktivitas (kg GB/ha)',
+    'Petik Merah (%)',
+    'Laba Bersih (Rp)',
+    'HPP (Rp/kg GB)',
+    'OPT Aktif',
+  ];
+  const lines = [header.map((h) => escapeCsvCell(h)).join(',')];
+
+  for (const r of rows) {
+    lines.push(
+      [
+        escapeCsvCell(r.block.blockName),
+        escapeCsvCell(r.block.farmerName),
+        escapeCsvCell(r.block.villageName || ''),
+        escapeCsvCell(r.block.farmerGroup || ''),
+        escapeCsvCell(r.block.species),
+        String(r.block.areaHa),
+        String(r.block.elevationMdpl),
+        escapeCsvCell(r.block.treatmentProgram || ''),
+        String(r.totalCherryKg),
+        String(r.totalGreenBeanKg),
+        String(r.yieldGreenBeanKgPerHa),
+        String(r.avgRedCherryPercent),
+        String(r.netProfitIdr),
+        String(r.hppPerKgGreenBean),
+        String(r.activeOptCount),
+      ].join(',')
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export function validateCoopSettingsInput(input: {
+  coopName: string;
+  defaultMonthlyAmountIdr: number;
+  dueDayOfMonth: number;
+}): {
+  ok: boolean;
+  error?: string;
+  sanitized?: { coopName: string; defaultMonthlyAmountIdr: number; dueDayOfMonth: number };
+} {
+  const coopName = input.coopName.trim();
+  if (coopName.length < 2) {
+    return { ok: false, error: 'Nama koperasi minimal 2 karakter.' };
+  }
+  if (coopName.length > 150) {
+    return { ok: false, error: 'Nama koperasi maksimal 150 karakter.' };
+  }
+  if (!Number.isFinite(input.defaultMonthlyAmountIdr) || input.defaultMonthlyAmountIdr < 0 || input.defaultMonthlyAmountIdr > 50000000) {
+    return { ok: false, error: 'Nominal iuran bulanan harus di antara Rp 0 hingga Rp 50.000.000.' };
+  }
+  if (!Number.isFinite(input.dueDayOfMonth) || input.dueDayOfMonth < 1 || input.dueDayOfMonth > 28) {
+    return { ok: false, error: 'Tanggal jatuh tempo iuran harus di antara tanggal 1 sampai 28.' };
+  }
+  return {
+    ok: true,
+    sanitized: {
+      coopName,
+      defaultMonthlyAmountIdr: Math.round(input.defaultMonthlyAmountIdr),
+      dueDayOfMonth: Math.round(input.dueDayOfMonth),
+    },
+  };
+}
+
+export function validateUserProfileInput(input: {
+  fullName: string;
+  villageName?: string;
+  farmerGroup?: string;
+}): {
+  ok: boolean;
+  error?: string;
+  sanitized?: { fullName: string; villageName: string; farmerGroup: string };
+} {
+  const fullName = input.fullName.trim();
+  const villageName = (input.villageName || '').trim();
+  const farmerGroup = (input.farmerGroup || '').trim();
+  if (fullName.length < 1) {
+    return { ok: false, error: 'Nama lengkap wajib diisi.' };
+  }
+  if (fullName.length > 120) {
+    return { ok: false, error: 'Nama lengkap maksimal 120 karakter.' };
+  }
+  if (villageName.length > 120) {
+    return { ok: false, error: 'Nama desa maksimal 120 karakter.' };
+  }
+  if (farmerGroup.length > 120) {
+    return { ok: false, error: 'Nama kelompok tani maksimal 120 karakter.' };
+  }
+  return { ok: true, sanitized: { fullName, villageName, farmerGroup } };
+}
+
+export function validateAnnouncementInput(input: {
+  title: string;
+  body: string;
+  category: string;
+  eventDate?: string;
+  location?: string;
+  targetGroup?: string;
+}): {
+  ok: boolean;
+  error?: string;
+  sanitized?: {
+    title: string;
+    body: string;
+    category: string;
+    eventDate?: string;
+    location?: string;
+    targetGroup?: string;
+  };
+} {
+  const title = input.title.trim();
+  const body = input.body.trim();
+  const category = (input.category.trim() || 'info');
+  const eventDate = (input.eventDate || '').trim();
+  const location = (input.location || '').trim();
+  const targetGroup = (input.targetGroup || '').trim();
+
+  if (title.length < 3 || title.length > 150) {
+    return { ok: false, error: 'Judul pengumuman harus 3 hingga 150 karakter.' };
+  }
+  if (body.length < 3 || body.length > 2000) {
+    return { ok: false, error: 'Isi pengumuman harus 3 hingga 2000 karakter.' };
+  }
+  if (category.length < 2 || category.length > 40) {
+    return { ok: false, error: 'Kategori pengumuman harus 2 hingga 40 karakter.' };
+  }
+  if (location.length > 150) {
+    return { ok: false, error: 'Lokasi maksimal 150 karakter.' };
+  }
+  if (targetGroup.length > 120) {
+    return { ok: false, error: 'Sasaran kelompok tani maksimal 120 karakter.' };
+  }
+  return {
+    ok: true,
+    sanitized: {
+      title,
+      body,
+      category,
+      ...(eventDate ? { eventDate: eventDate.slice(0, 40) } : {}),
+      ...(location ? { location } : {}),
+      ...(targetGroup ? { targetGroup } : {}),
+    },
+  };
+}
+
+

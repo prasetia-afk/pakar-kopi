@@ -195,12 +195,15 @@ export interface HotspotTree {
 
 export interface OfflineOutboxItem {
   id: string;
+  ownerUid?: string;
   collectionPath: string;
   docId: string;
   action: 'set' | 'update' | 'delete';
   payload: Record<string, unknown>;
   label: string;
   createdAtIso: string;
+  baseUpdatedAtIso?: string;
+  conflictReason?: string;
 }
 
 export interface WeatherForecastDay {

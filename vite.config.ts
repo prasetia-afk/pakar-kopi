@@ -28,7 +28,7 @@ export default defineConfig(() => {
           description:
             'Sistem Pendukung Keputusan & Manajemen Kebun Kopi (Arabika, Robusta, Liberika) berbasis agronomi Puslitkoka, Dokter Kopi v1.9, konversi Green Bean 12,5% KA SNI, dan buku kas terstruktur.',
           theme_color: '#1B4332',
-          background_color: '#FAFAF7',
+          background_color: '#F5EEE4',
           display: 'standalone',
           lang: 'id',
           start_url: '/',

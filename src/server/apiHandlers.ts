@@ -7,7 +7,8 @@ import {
   normalizeBmkgAdm4,
 } from '../domain/weatherHybrid.js';
 import { getSharedResearcherAuth } from './researcherAuth.js';
-import type { WeatherForecastDay } from '../types/coffee';
+import { verifyFirebaseAuthHeader } from './firebaseTokenVerifier.js';
+import type { WeatherForecastDay } from '../types/coffee.js';
 
 export type NodeApiRequest = IncomingMessage & {
   query?: Record<string, unknown>;
@@ -31,8 +32,44 @@ interface BmkgCachedData {
 
 const BMKG_TTL_MS = 15 * 60 * 1000;
 const WILAYAH_TTL_MS = 24 * 60 * 60 * 1000;
+const PHOTO_RATE_WINDOW_MS = 10 * 60 * 1000;
+const PHOTO_MAX_PER_USER = 15;
+const PHOTO_MAX_PER_IP = 30;
 const bmkgCache = new Map<string, CacheEntry<BmkgCachedData>>();
 const wilayahCache = new Map<string, CacheEntry<Array<{ code: string; name: string }>>>();
+const photoRateLimits = new Map<string, number[]>();
+
+export function checkPhotoAnalyzeRateLimit(
+  bucketKey: string,
+  maxRequests: number,
+  nowMs = Date.now(),
+  windowMs = PHOTO_RATE_WINDOW_MS
+): { allowed: boolean; retryAfterSec: number } {
+  const cutoff = nowMs - windowMs;
+  const existing = (photoRateLimits.get(bucketKey) || []).filter((ts) => ts > cutoff);
+  if (existing.length >= maxRequests) {
+    const oldest = existing[0] ?? nowMs;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+    photoRateLimits.set(bucketKey, existing);
+    return { allowed: false, retryAfterSec };
+  }
+  existing.push(nowMs);
+  photoRateLimits.set(bucketKey, existing);
+  if (photoRateLimits.size > 2000) {
+    for (const [k, list] of photoRateLimits.entries()) {
+      const pruned = list.filter((ts) => ts > cutoff);
+      if (pruned.length === 0) photoRateLimits.delete(k);
+      else photoRateLimits.set(k, pruned);
+    }
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export async function handleDeprecatedResearcherEndpoint(_req: NodeApiRequest, res: NodeApiResponse): Promise<void> {
+  sendJson(res, 410, {
+    error: 'Endpoint autentikasi peneliti lama sudah dinonaktifkan. Gunakan login akun Google terverifikasi dengan hak akses peneliti di Firestore.',
+  });
+}
 
 export function sendJson(res: NodeApiResponse, statusCode: number, payload: unknown): void {
   res.statusCode = statusCode;
@@ -748,6 +785,32 @@ function classifyGeminiPhotoError(err: unknown): { status: number; message: stri
 export async function handleAnalyzeCoffeePhoto(req: NodeApiRequest, res: NodeApiResponse): Promise<void> {
   if (req.method && req.method !== 'POST') {
     sendJson(res, 405, { error: 'Gunakan metode POST.' });
+    return;
+  }
+
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+  const authCheck = await verifyFirebaseAuthHeader(authHeader);
+  if (!authCheck.ok) {
+    sendJson(res, authCheck.status, { error: authCheck.error });
+    return;
+  }
+
+  const clientKey = extractClientKey(req);
+  const ipLimit = checkPhotoAnalyzeRateLimit(`ip:${clientKey}`, PHOTO_MAX_PER_IP);
+  if (!ipLimit.allowed) {
+    res.setHeader('Retry-After', String(ipLimit.retryAfterSec));
+    sendJson(res, 429, {
+      error: `Terlalu banyak permintaan skrining foto dari jaringan ini. Coba lagi dalam ${ipLimit.retryAfterSec} detik.`,
+    });
+    return;
+  }
+
+  const userLimit = checkPhotoAnalyzeRateLimit(`uid:${authCheck.user.uid}`, PHOTO_MAX_PER_USER);
+  if (!userLimit.allowed) {
+    res.setHeader('Retry-After', String(userLimit.retryAfterSec));
+    sendJson(res, 429, {
+      error: `Batas skrining foto AI sementara tercapai (maks ${PHOTO_MAX_PER_USER} foto / 10 menit). Coba lagi dalam ${userLimit.retryAfterSec} detik atau gunakan checklist lapangan.`,
+    });
     return;
   }
 

@@ -1,13 +1,10 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import {
   handleAnalyzeCoffeePhoto,
+  handleDeprecatedResearcherEndpoint,
   handleHealth,
   handleLocationIp,
   handleMapsResolve,
-  handleResearcherSession,
-  handleResearcherSetup,
-  handleResearcherStatus,
-  handleResearcherVerify,
   handleWeather,
   handleWilayahBmkgLokasi,
   handleWilayahDistricts,
@@ -22,11 +19,8 @@ export function registerApiRoutes(app: Express): void {
 
   app.get('/api/health', (req, res) => void handleHealth(req, res));
 
-  // Researcher Mode Password Gate (verified strictly on server; Bearer token stored in React memory only)
-  app.get('/api/researcher/status', (req, res) => void handleResearcherStatus(req, res));
-  app.post('/api/researcher/setup', (req, res) => void handleResearcherSetup(req, res));
-  app.post('/api/researcher/verify', (req, res) => void handleResearcherVerify(req, res));
-  app.get('/api/researcher/session', (req, res) => void handleResearcherSession(req, res));
+  // Legacy researcher password endpoints retired in favor of Firebase Google Auth + Firestore /admins RBAC
+  app.all('/api/researcher/*', (req, res) => void handleDeprecatedResearcherEndpoint(req, res));
 
   // Kemendagri / BMKG adm4 Region Proxy Routes
   app.get('/api/wilayah/provinces', (req, res) => void handleWilayahProvinces(req, res));

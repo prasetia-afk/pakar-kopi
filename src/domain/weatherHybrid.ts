@@ -1,4 +1,4 @@
-import type { WeatherForecastDay, WeatherRegime, WeatherSummary } from '../types/coffee';
+import type { WeatherForecastDay, WeatherRegime, WeatherSummary } from '../types/coffee.js';
 
 export const ADM4_CODE_REGEX = /^\d{2}\.\d{2}\.\d{2}\.\d{4}$/;
 

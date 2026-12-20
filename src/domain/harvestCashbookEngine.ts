@@ -242,3 +242,47 @@ export function summarizeBlockFinancials(
     annualComparison,
   };
 }
+
+export function getAvailableFinancialYears(
+  harvests: HarvestLog[],
+  cashbook: CashbookEntry[],
+  fertilizations: Array<{ date: string }> = []
+): number[] {
+  const years = new Set<number>();
+  const addFromDate = (dateStr?: string) => {
+    if (!dateStr || dateStr.length < 4) return;
+    const y = Number(dateStr.slice(0, 4));
+    if (Number.isInteger(y) && y >= 2000 && y <= 2100) {
+      years.add(y);
+    }
+  };
+  for (const h of harvests) addFromDate(h.date);
+  for (const c of cashbook) addFromDate(c.date);
+  for (const f of fertilizations) addFromDate(f.date);
+  return [...years].sort((a, b) => b - a);
+}
+
+export function resolveDefaultPeriodYear(
+  availableYears: number[],
+  currentYear: number = new Date().getFullYear()
+): number | 'all' {
+  if (availableYears.length === 0) return currentYear;
+  if (availableYears.includes(currentYear)) return currentYear;
+  return availableYears[0];
+}
+
+export function summarizeBlockFinancialsByYear(
+  areaHa: number,
+  harvests: HarvestLog[],
+  cashbook: CashbookEntry[],
+  yearFilter: number | 'all'
+): BlockFinancialSummary {
+  if (yearFilter === 'all') {
+    return summarizeBlockFinancials(areaHa, harvests, cashbook);
+  }
+  const prefix = `${yearFilter}-`;
+  const filteredHarvests = harvests.filter((h) => h.date?.startsWith(prefix));
+  const filteredCashbook = cashbook.filter((c) => c.date?.startsWith(prefix));
+  return summarizeBlockFinancials(areaHa, filteredHarvests, filteredCashbook);
+}
+

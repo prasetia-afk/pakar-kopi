@@ -23,7 +23,11 @@ import { getCultivarById } from '../domain/coffeeCultivars';
 import { COFFEE_PHENOLOGY_STAGES } from '../domain/coffeeDoctorEngine';
 import { evaluateMemberDues } from '../domain/coopAnalyticsEngine';
 import { calculatePrecisionCoffeeDose } from '../domain/fertilizerEngine';
-import { summarizeBlockFinancials } from '../domain/harvestCashbookEngine';
+import {
+  getAvailableFinancialYears,
+  resolveDefaultPeriodYear,
+  summarizeBlockFinancialsByYear,
+} from '../domain/harvestCashbookEngine';
 import { buildGoogleMapsExternalUrl } from '../domain/locationUtils';
 import { normalizeBmkgAdm4 } from '../domain/weatherHybrid';
 import { formatIdr, formatNumber, formatShortDate } from '../utils/formatters';
@@ -109,9 +113,30 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
   const activePhenologyStage =
     COFFEE_PHENOLOGY_STAGES.find((st) => st.id === selectedPhenologyId) || COFFEE_PHENOLOGY_STAGES[0];
 
+  const availableYears = useMemo(
+    () => getAvailableFinancialYears(harvests, cashbook, fertilizations),
+    [harvests, cashbook, fertilizations]
+  );
+  const defaultPeriodYear = useMemo(
+    () => resolveDefaultPeriodYear(availableYears, currentYear),
+    [availableYears, currentYear]
+  );
+  const [periodYear, setPeriodYear] = useState<number | 'all'>(defaultPeriodYear);
+
+  useEffect(() => {
+    setPeriodYear((prev) => {
+      if (prev === 'all') return prev;
+      if (availableYears.length === 0) return currentYear;
+      return availableYears.includes(prev) ? prev : defaultPeriodYear;
+    });
+  }, [availableYears, currentYear, defaultPeriodYear]);
+
   const cultivar = getCultivarById(block.cultivarId);
-  const precision = calculatePrecisionCoffeeDose(block, currentYear);
-  const financials = summarizeBlockFinancials(block.areaHa, harvests, cashbook);
+  const precision = calculatePrecisionCoffeeDose(block, periodYear === 'all' ? currentYear : periodYear);
+  const financials = useMemo(
+    () => summarizeBlockFinancialsByYear(block.areaHa, harvests, cashbook, periodYear),
+    [block.areaHa, harvests, cashbook, periodYear]
+  );
   const duesEval = evaluateMemberDues(
     userUid,
     dues,
@@ -121,11 +146,18 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
     currentMonth
   );
 
-  const realizedChemKg = fertilizations.reduce((s, f) => s + f.totalKg, 0);
+  const realizedChemKg = useMemo(() => {
+    const filteredFerts =
+      periodYear === 'all'
+        ? fertilizations
+        : fertilizations.filter((f) => f.date?.startsWith(`${periodYear}-`));
+    return filteredFerts.reduce((s, f) => s + f.totalKg, 0);
+  }, [fertilizations, periodYear]);
   const fertilizerProgressPct =
     precision.grandTotalChemicalKg > 0
       ? Math.min(100, Math.round((realizedChemKg / precision.grandTotalChemicalKg) * 100))
       : 0;
+  const periodLabel = periodYear === 'all' ? 'Semua Tahun' : `Tahun ${periodYear}`;
 
   const activeFieldLogs = fieldLogs
     .filter((l) => l.status !== 'resolved')
@@ -259,51 +291,84 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
       </section>
 
       {/* 4-Column KPI Strip directly below Hero */}
-      <section aria-label="Ringkasan Kinerja Blok" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Green Bean (12,5% KA)</p>
-          <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
-            {formatNumber(financials.totalGreenBeanKg, 1)} kg
-          </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            Cherry: {formatNumber(financials.totalCherryKg, 0)} kg · Petik Merah {financials.avgRedCherryPercent}%
-          </p>
+      <section aria-label="Ringkasan Kinerja Blok" className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
+            Ringkasan Kinerja Blok · {periodLabel}
+          </h2>
+          <div className="flex items-center gap-2">
+            <label htmlFor="beranda-period-year" className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              Periode:
+            </label>
+            <select
+              id="beranda-period-year"
+              value={String(periodYear)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setPeriodYear(v === 'all' ? 'all' : Number(v));
+              }}
+              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-900 dark:text-white"
+            >
+              {availableYears.length === 0 && (
+                <option value={String(currentYear)}>Tahun {currentYear}</option>
+              )}
+              {availableYears.map((y) => (
+                <option key={y} value={String(y)}>
+                  Tahun {y}
+                </option>
+              ))}
+              <option value="all">Semua Tahun</option>
+            </select>
+          </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Produktivitas Lahan</p>
-          <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-[#1B4332] dark:text-emerald-300">
-            {formatNumber(financials.yieldGreenBeanKgPerHa, 0)} kg/ha
-          </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            Potensi kultivar: {formatNumber(cultivar.potentialGreenBeanTonHa * 1000, 0)} kg/ha
-          </p>
-        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Green Bean (12,5% KA)</p>
+            <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
+              {formatNumber(financials.totalGreenBeanKg, 1)} kg
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              Cherry: {formatNumber(financials.totalCherryKg, 0)} kg · Petik Merah {financials.avgRedCherryPercent}%
+            </p>
+          </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Keuntungan Bersih</p>
-          <p
-            className={`text-base sm:text-xl font-extrabold font-mono tabular-nums ${
-              financials.netProfitIdr >= 0
-                ? 'text-emerald-700 dark:text-emerald-300'
-                : 'text-red-600 dark:text-red-400'
-            }`}
-          >
-            {formatIdr(financials.netProfitIdr)}
-          </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            HPP: {formatIdr(financials.hppPerKgGreenBean)} / kg GB
-          </p>
-        </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Produktivitas Lahan</p>
+            <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-[#1B4332] dark:text-emerald-300">
+              {formatNumber(financials.yieldGreenBeanKgPerHa, 0)} kg/ha
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              Potensi kultivar: {formatNumber(cultivar.potentialGreenBeanTonHa * 1000, 0)} kg/ha
+            </p>
+          </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
-          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Realisasi Pemupukan</p>
-          <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
-            {fertilizerProgressPct}%
-          </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {formatNumber(realizedChemKg, 0)} / {formatNumber(precision.grandTotalChemicalKg, 0)} kg target/thn
-          </p>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Keuntungan Bersih</p>
+            <p
+              className={`text-base sm:text-xl font-extrabold font-mono tabular-nums ${
+                financials.netProfitIdr >= 0
+                  ? 'text-emerald-700 dark:text-emerald-300'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {formatIdr(financials.netProfitIdr)}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              HPP: {formatIdr(financials.hppPerKgGreenBean)} / kg GB
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Realisasi Pemupukan</p>
+            <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
+              {fertilizerProgressPct}%
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {formatNumber(realizedChemKg, 0)} / {formatNumber(precision.grandTotalChemicalKg, 0)} kg{' '}
+              {periodYear === 'all' ? 'total vs target/thn' : 'target/thn'}
+            </p>
+          </div>
         </div>
       </section>
 

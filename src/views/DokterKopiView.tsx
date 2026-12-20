@@ -34,6 +34,7 @@ import { formatShortDate, todayIsoDate } from '../utils/formatters';
 import { prepareSymptomImageForUpload } from '../utils/imageUpload';
 import { sanitizeDecimalDraft, parseFlexibleDecimal } from '../utils/numberInput';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SelectWithManual } from '../components/SelectWithManual';
 import type {
   CoffeeBlock,
@@ -45,10 +46,13 @@ import type {
 interface DokterKopiViewProps {
   block: CoffeeBlock;
   ownerUid: string;
+  isDemoMode?: boolean;
+  getAuthIdToken?: () => Promise<string | null>;
   detailMode: DetailMode;
   fieldLogs: FieldLog[];
   hotspots: HotspotTree[];
   onSaveFieldLog: (log: FieldLog, isNew: boolean) => Promise<void>;
+  onDeleteFieldLog?: (logId: string) => Promise<void>;
   onSaveHotspot: (tree: HotspotTree, isNew: boolean) => Promise<void>;
   onDeleteHotspot?: (treeId: string) => Promise<void>;
   onUpdateBlock: (updated: CoffeeBlock) => Promise<void>;
@@ -77,10 +81,13 @@ const HOTSPOT_COLS_PER_PAGE = 12;
 export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   block,
   ownerUid,
+  isDemoMode = false,
+  getAuthIdToken,
   detailMode,
   fieldLogs,
   hotspots,
   onSaveFieldLog,
+  onDeleteFieldLog,
   onSaveHotspot,
   onDeleteHotspot,
   onUpdateBlock,
@@ -105,6 +112,14 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [diagError, setDiagError] = useState<string | null>(null);
   const [showAllFieldLogs, setShowAllFieldLogs] = useState(false);
+  const [fieldLogStatusFilter, setFieldLogStatusFilter] = useState<'all' | 'active' | 'resolved'>('all');
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<{
+    kind: 'hotspot' | 'fieldLog';
+    id: string;
+    title: string;
+    description: string;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
 
   const selectPanel = (target: SubView) => {
     setSubView(target);
@@ -229,6 +244,14 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
       return;
     }
 
+    if (isDemoMode || !getAuthIdToken) {
+      inputEl.value = '';
+      setAiError(
+        'Skrining foto AI hanya tersedia untuk akun Google yang sudah masuk & disetujui. Pada Mode Pratinjau, gunakan checklist validasi gejala di bawah.',
+      );
+      return;
+    }
+
     setAiLoading(true);
     setAiError(null);
     setAiResult(null);
@@ -237,6 +260,13 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
     const timeoutId = window.setTimeout(() => controller.abort(), 32_000);
 
     try {
+      const idToken = await getAuthIdToken();
+      if (!idToken) {
+        throw new Error(
+          'Sesi login Google belum siap atau kedaluwarsa. Muat ulang halaman lalu coba unggah foto kembali.',
+        );
+      }
+
       const prepared = await prepareSymptomImageForUpload(file);
       setAiPreviewUrl(prepared.previewDataUrl);
 
@@ -252,7 +282,10 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         error?: string;
       }>('/api/coffee-doctor/analyze-photo', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           imageBase64: prepared.base64,
@@ -284,7 +317,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
     const target = isOpt ? activeOpt : activeDef;
     const gate = isOpt ? optGate : defGate;
     const recheckDays = isOpt ? activeOpt.recheckDays : 14;
-    const recheckDate = new Date(Date.now() + recheckDays * 86400000).toISOString().slice(0, 10);
+    const recheckDate = todayIsoDate(new Date(Date.now() + recheckDays * 86400000));
     const cleanNotes = optNotesInput.trim().slice(0, 1000);
     const rawAction = isOpt
       ? gate.unlockedChemicalPht
@@ -566,8 +599,30 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   const visibleColStart = activeColPage * HOTSPOT_COLS_PER_PAGE + 1;
   const visibleColEnd = Math.min(gridCols, visibleColStart + HOTSPOT_COLS_PER_PAGE - 1);
   const visibleColsCount = Math.max(1, visibleColEnd - visibleColStart + 1);
-  const sortedFieldLogs = [...fieldLogs].sort((a, b) => b.date.localeCompare(a.date));
+  const sortedFieldLogs = [...fieldLogs]
+    .filter((log) => {
+      if (fieldLogStatusFilter === 'active') return log.status !== 'resolved';
+      if (fieldLogStatusFilter === 'resolved') return log.status === 'resolved';
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
   const displayedFieldLogs = showAllFieldLogs ? sortedFieldLogs : sortedFieldLogs.slice(0, 6);
+
+  const handleConfirmDeleteItem = async () => {
+    if (!pendingDeleteItem) return;
+    setDeletingItem(true);
+    try {
+      if (pendingDeleteItem.kind === 'hotspot' && onDeleteHotspot) {
+        await onDeleteHotspot(pendingDeleteItem.id);
+        setSelectedCell(null);
+      } else if (pendingDeleteItem.kind === 'fieldLog' && onDeleteFieldLog) {
+        await onDeleteFieldLog(pendingDeleteItem.id);
+      }
+      setPendingDeleteItem(null);
+    } finally {
+      setDeletingItem(false);
+    }
+  };
 
   return (
     <div className="space-y-4 min-w-0">
@@ -1758,10 +1813,14 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 {selectedCellHotspot && onDeleteHotspot ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      void onDeleteHotspot(selectedCellHotspot.id);
-                      setSelectedCell(null);
-                    }}
+                    onClick={() =>
+                      setPendingDeleteItem({
+                        kind: 'hotspot',
+                        id: selectedCellHotspot.id,
+                        title: 'Hapus Titik Hotspot?',
+                        description: `Penanda hotspot Baris ${selectedCellHotspot.rowIndex} Pohon ${selectedCellHotspot.treeIndex} (${selectedCellHotspot.optType}) akan dihapus permanen dari peta blok.`,
+                      })
+                    }
                     className="min-h-[40px] px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold flex items-center gap-1.5"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1795,21 +1854,49 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Riwayat Field Log Blok — {block.blockName} ({sortedFieldLogs.length})
+            Riwayat Field Log Blok — {block.blockName} ({sortedFieldLogs.length} / {fieldLogs.length})
           </h2>
-          {sortedFieldLogs.length > 6 && (
-            <button
-              type="button"
-              onClick={() => setShowAllFieldLogs((v) => !v)}
-              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-            >
-              {showAllFieldLogs ? 'Ringkas (6 Terbaru)' : `Lihat Semua (${sortedFieldLogs.length})`}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Semua' },
+                { id: 'active', label: 'Aktif' },
+                { id: 'resolved', label: 'Terkendali' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={fieldLogStatusFilter === opt.id}
+                onClick={() => {
+                  setFieldLogStatusFilter(opt.id);
+                  setShowAllFieldLogs(false);
+                }}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold ${
+                  fieldLogStatusFilter === opt.id
+                    ? 'border-[#1B4332] bg-[#1B4332] text-white dark:border-emerald-500 dark:bg-emerald-600'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+            {sortedFieldLogs.length > 6 && (
+              <button
+                type="button"
+                onClick={() => setShowAllFieldLogs((v) => !v)}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+              >
+                {showAllFieldLogs ? 'Ringkas (6 Terbaru)' : `Lihat Semua (${sortedFieldLogs.length})`}
+              </button>
+            )}
+          </div>
         </div>
         {sortedFieldLogs.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Belum ada laporan pemeriksaan Dokter Kopi pada blok ini.
+            {fieldLogs.length === 0
+              ? 'Belum ada laporan pemeriksaan Dokter Kopi pada blok ini.'
+              : 'Tidak ada laporan Field Log pada filter status yang dipilih.'}
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[290px] overflow-y-auto pr-1">
@@ -1825,18 +1912,37 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                   <p className="text-slate-600 dark:text-slate-300">{log.actionTaken}</p>
                   {log.notes && <p className="text-[11px] text-slate-500 dark:text-slate-400">{log.notes}</p>}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleFieldLogStatus(log)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 shrink-0 ${
-                    log.status === 'resolved'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                      : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  {log.status === 'resolved' ? 'Sudah Terkendali' : 'Tandai Sudah Dicek'}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFieldLogStatus(log)}
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 ${
+                      log.status === 'resolved'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    {log.status === 'resolved' ? 'Sudah Terkendali' : 'Tandai Sudah Dicek'}
+                  </button>
+                  {onDeleteFieldLog && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingDeleteItem({
+                          kind: 'fieldLog',
+                          id: log.id,
+                          title: 'Hapus Laporan Field Log?',
+                          description: `Laporan "${log.targetName}" (${formatShortDate(log.date)}) akan dihapus permanen dari riwayat pemeriksaan blok.`,
+                        })
+                      }
+                      aria-label={`Hapus laporan ${log.targetName}`}
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -1878,6 +1984,19 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDeleteItem !== null}
+        title={pendingDeleteItem?.title || ''}
+        description={pendingDeleteItem?.description || ''}
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+        busy={deletingItem}
+        onCancel={() => {
+          if (!deletingItem) setPendingDeleteItem(null);
+        }}
+        onConfirm={() => void handleConfirmDeleteItem()}
+      />
     </div>
   );
 };

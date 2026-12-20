@@ -1,9 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Pencil, Plus, Printer, Search, Trash2, X } from 'lucide-react';
 import { DualBarChart } from '../components/SimpleCharts';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SelectWithManual } from '../components/SelectWithManual';
-import { convertCoffeeHarvest, summarizeBlockFinancials } from '../domain/harvestCashbookEngine';
-import { downloadTextFile, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import {
+  convertCoffeeHarvest,
+  getAvailableFinancialYears,
+  resolveDefaultPeriodYear,
+  summarizeBlockFinancialsByYear,
+} from '../domain/harvestCashbookEngine';
+import { downloadTextFile, escapeCsvCell, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
 import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CashbookEntry,
@@ -49,7 +55,30 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   onSaveCashbook,
   onDeleteCashbook,
 }) => {
-  const financials = summarizeBlockFinancials(block.areaHa, harvests, cashbook);
+  const currentYear = new Date().getFullYear();
+  const availablePeriodYears = useMemo(
+    () => getAvailableFinancialYears(harvests, cashbook),
+    [harvests, cashbook]
+  );
+  const defaultPeriodYear = useMemo(
+    () => resolveDefaultPeriodYear(availablePeriodYears, currentYear),
+    [availablePeriodYears, currentYear]
+  );
+  const [periodYear, setPeriodYear] = useState<number | 'all'>(defaultPeriodYear);
+
+  useEffect(() => {
+    setPeriodYear((prev) => {
+      if (prev === 'all') return prev;
+      if (availablePeriodYears.length === 0) return currentYear;
+      return availablePeriodYears.includes(prev) ? prev : defaultPeriodYear;
+    });
+  }, [availablePeriodYears, currentYear, defaultPeriodYear]);
+
+  const financials = useMemo(
+    () => summarizeBlockFinancialsByYear(block.areaHa, harvests, cashbook, periodYear),
+    [block.areaHa, harvests, cashbook, periodYear]
+  );
+  const periodLabel = periodYear === 'all' ? 'Semua Tahun' : `Tahun ${periodYear}`;
   const [dryingImgError, setDryingImgError] = useState(false);
 
   // Multi-year filtering & pagination for Riwayat Panen & Buku Kas
@@ -87,6 +116,15 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   const [cAmount, setCAmount] = useState('300000');
   const [cashError, setCashError] = useState<string | null>(null);
   const [savingCash, setSavingCash] = useState(false);
+
+  // Destructive confirmation dialog
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'harvest' | 'cash';
+    id: string;
+    title: string;
+    description: string;
+  } | null>(null);
+  const [deletingRecord, setDeletingRecord] = useState(false);
 
   const openNewHarvestModal = () => {
     setEditingHarvest(null);
@@ -301,18 +339,33 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   const handleExportCashbookCsv = () => {
     const header = ['Tanggal', 'Tipe', 'Kategori', 'Uraian', 'Nominal (Rp)'];
     const lines = [
-      header.join(','),
+      header.map((h) => escapeCsvCell(h)).join(','),
       ...filteredCashbook.map((c) =>
         [
-          c.date,
-          c.type === 'income' ? 'Pemasukan' : 'Pengeluaran',
-          `"${c.category.replace(/"/g, '""')}"`,
-          `"${c.description.replace(/"/g, '""')}"`,
+          escapeCsvCell(c.date),
+          escapeCsvCell(c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'),
+          escapeCsvCell(c.category),
+          escapeCsvCell(c.description),
           String(c.amountIdr),
         ].join(',')
       ),
     ];
     downloadTextFile(`buku_kas_${block.blockName.replace(/\s+/g, '_')}.csv`, lines.join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeletingRecord(true);
+    try {
+      if (pendingDelete.kind === 'harvest') {
+        await onDeleteHarvest(pendingDelete.id);
+      } else {
+        await onDeleteCashbook(pendingDelete.id);
+      }
+      setPendingDelete(null);
+    } finally {
+      setDeletingRecord(false);
+    }
   };
 
   return (
@@ -326,7 +379,30 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
             Konversi Gelondong Merah → Gabah (HS) → Green Bean 12,5% KA SNI · Tren HPP &amp; Laba Bersih
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-2 no-print">
+          <label htmlFor="panen-period-year" className="sr-only">Filter periode tahun ringkasan &amp; HPP</label>
+          <select
+            id="panen-period-year"
+            value={String(periodYear)}
+            onChange={(e) => {
+              const v = e.target.value;
+              const nextPeriod = v === 'all' ? 'all' : Number(v);
+              setPeriodYear(nextPeriod);
+              setHarvestYearFilter(v);
+              setCashYearFilter(v);
+            }}
+            className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-900 dark:text-white"
+          >
+            {availablePeriodYears.length === 0 && (
+              <option value={String(currentYear)}>Tahun {currentYear}</option>
+            )}
+            {availablePeriodYears.map((y) => (
+              <option key={y} value={String(y)}>
+                Tahun {y}
+              </option>
+            ))}
+            <option value="all">Semua Tahun</option>
+          </select>
           <button
             type="button"
             onClick={() => window.print()}
@@ -442,7 +518,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       {detailMode === 'profesional' && (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
           <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            Rincian Struktur HPP per kg Green Bean 12,5% KA (Mode Profesional)
+            Rincian Struktur HPP per kg Green Bean 12,5% KA · {periodLabel} (Mode Profesional)
           </h2>
           {financials.hppByCategory.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">Belum ada komponen pengeluaran.</p>
@@ -551,7 +627,14 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDeleteHarvest(h.id)}
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'harvest',
+                            id: h.id,
+                            title: 'Hapus Catatan Panen?',
+                            description: `Catatan panen tanggal ${formatShortDate(h.date)} (${formatNumber(h.cherryKg, 0)} kg cherry / ${formatNumber(h.greenBeanKg, 1)} kg GB) beserta pemasukan kas terkait akan dihapus permanen.`,
+                          })
+                        }
                         aria-label={`Hapus panen ${h.date}`}
                         className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                       >
@@ -681,7 +764,14 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={() => void onDeleteCashbook(c.id)}
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'cash',
+                            id: c.id,
+                            title: 'Hapus Transaksi Buku Kas?',
+                            description: `Transaksi "${c.description}" (${formatShortDate(c.date)}, ${formatIdr(c.amountIdr)}) akan dihapus permanen dari buku kas.`,
+                          })
+                        }
                         aria-label={`Hapus transaksi ${c.description}`}
                         className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 no-print"
                       >
@@ -958,6 +1048,19 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
           </form>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={pendingDelete?.title || ''}
+        description={pendingDelete?.description || ''}
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+        busy={deletingRecord}
+        onCancel={() => {
+          if (!deletingRecord) setPendingDelete(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

@@ -1,12 +1,9 @@
 import {
   handleAnalyzeCoffeePhoto,
+  handleDeprecatedResearcherEndpoint,
   handleHealth,
   handleLocationIp,
   handleMapsResolve,
-  handleResearcherSession,
-  handleResearcherSetup,
-  handleResearcherStatus,
-  handleResearcherVerify,
   handleWeather,
   handleWilayahBmkgLokasi,
   handleWilayahDistricts,
@@ -23,8 +20,7 @@ export interface CfPagesContext {
 }
 
 const ENV_PASSTHROUGH_KEYS = [
-  'RESEARCHER_MODE_PASSWORD',
-  'RESEARCHER_SESSION_SECRET',
+  'FIREBASE_PROJECT_ID',
   'GEMINI_API_KEY',
   'CF_PAGES',
   'CF_PAGES_URL',
@@ -126,17 +122,8 @@ export async function onRequest(context: CfPagesContext): Promise<Response> {
   if (path === '/api/health' && method === 'GET') {
     return runNodeHandler(context.request, handleHealth);
   }
-  if (path === '/api/researcher/status' && method === 'GET') {
-    return runNodeHandler(context.request, handleResearcherStatus);
-  }
-  if (path === '/api/researcher/setup' && method === 'POST') {
-    return runNodeHandler(context.request, handleResearcherSetup);
-  }
-  if (path === '/api/researcher/verify' && method === 'POST') {
-    return runNodeHandler(context.request, handleResearcherVerify);
-  }
-  if (path === '/api/researcher/session' && method === 'GET') {
-    return runNodeHandler(context.request, handleResearcherSession);
+  if (path.startsWith('/api/researcher/')) {
+    return runNodeHandler(context.request, handleDeprecatedResearcherEndpoint);
   }
 
   if (path === '/api/wilayah/provinces' && method === 'GET') {

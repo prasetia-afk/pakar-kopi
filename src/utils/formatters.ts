@@ -15,7 +15,10 @@ export function formatNumber(value: number, decimals = 1): string {
 
 export function formatShortDate(isoDate?: string): string {
   if (!isoDate) return '-';
-  const d = new Date(isoDate);
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  const d = dateOnlyMatch
+    ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+    : new Date(isoDate);
   if (Number.isNaN(d.getTime())) return isoDate;
   return new Intl.DateTimeFormat('id-ID', {
     day: 'numeric',
@@ -24,12 +27,23 @@ export function formatShortDate(isoDate?: string): string {
   }).format(d);
 }
 
-export function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+export function todayIsoDate(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function escapeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
+  const isCsv = mimeType.toLowerCase().includes('text/csv');
+  const payload = isCsv && !content.startsWith('\uFEFF') ? `\uFEFF${content}` : content;
+  const blob = new Blob([payload], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -39,3 +53,4 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+

@@ -26,7 +26,17 @@ import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { PocketGuideModal } from './components/PocketGuideModal';
 import { PWAInstallModalButton } from './components/PWAInstallModal';
 import { SecuritySettingsModal } from './components/SecuritySettingsModal';
+import { ThemePicker } from './components/ThemePicker';
 import { UserProfileModal } from './components/UserProfileModal';
+import {
+  THEME_MODE_STORAGE_KEY,
+  THEME_STYLE_STORAGE_KEY,
+  applyThemeToDocument,
+  resolveThemeMode,
+  resolveThemeStyle,
+  type ThemeMode,
+  type ThemeStyleId,
+} from './domain/themeEngine';
 import {
   makeValidFirestoreDocId,
   parseAndValidateBackupJson,
@@ -125,7 +135,6 @@ const ResearcherDashboardView = lazy(() =>
 );
 import type { SyncedResearchSnapshot } from './views/ResearcherDashboardView';
 
-const THEME_KEY = 'bpk_theme_v1';
 const DEMO_STORAGE_KEY = 'bpk_demo_state_v1';
 
 function detectInstalledPwa(): boolean {
@@ -231,9 +240,9 @@ function formatUiError(err: unknown, fallback: string): string {
 export default function App() {
   const isOnline = useOnlineStatus();
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
-      const saved = localStorage.getItem(THEME_KEY);
+      const saved = localStorage.getItem(THEME_MODE_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') return saved;
     } catch {
       // ignore
@@ -243,16 +252,27 @@ export default function App() {
       : 'light';
   });
 
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+  const [themeStyle, setThemeStyle] = useState<ThemeStyleId>(() => {
     try {
-      localStorage.setItem(THEME_KEY, theme);
+      return resolveThemeStyle(localStorage.getItem(THEME_STYLE_STORAGE_KEY));
+    } catch {
+      return 'emerald';
+    }
+  });
+
+  useEffect(() => {
+    applyThemeToDocument(themeStyle, theme);
+    try {
+      localStorage.setItem(THEME_MODE_STORAGE_KEY, theme);
+      localStorage.setItem(THEME_STYLE_STORAGE_KEY, themeStyle);
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [theme, themeStyle]);
 
   const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  const handleChangeThemeMode = (nextMode: ThemeMode) => setTheme(resolveThemeMode(nextMode));
+  const handleChangeThemeStyle = (nextStyle: ThemeStyleId) => setThemeStyle(resolveThemeStyle(nextStyle));
 
   // Session & Mode state
   const [authReady, setAuthReady] = useState(false);
@@ -1888,7 +1908,10 @@ export default function App() {
     return (
       <AuthGateView
         theme={theme}
+        themeStyle={themeStyle}
         onToggleTheme={toggleTheme}
+        onChangeThemeStyle={handleChangeThemeStyle}
+        onChangeThemeMode={handleChangeThemeMode}
         authLoading={authLoading}
         authError={authError}
         pendingProfile={userProfile}
@@ -1993,18 +2016,18 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-28 lg:pb-10 transition-colors">
+    <div className="bpk-app-shell min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-28 lg:pb-10 transition-colors">
       {/* Top Bar: 3-Zone Header Contract */}
       <header className="sticky top-0 z-30 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs no-print">
-        <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto h-full px-2.5 sm:px-6 flex items-center justify-between gap-2">
           {/* Zone 1: Brand + Active Block Selector */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 shrink">
             <button
               type="button"
               onClick={() => setActiveTab('beranda')}
-              className="flex items-center gap-2 shrink-0 text-left"
+              className="flex items-center gap-1.5 sm:gap-2 shrink-0 text-left"
             >
-              <span className="w-9 h-9 rounded-xl overflow-hidden border border-[#E6DDD0] dark:border-slate-700 bg-[#F4EDE3] flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden border border-[#E6DDD0] dark:border-slate-700 bg-[#F4EDE3] flex items-center justify-center shrink-0">
                 {!logoImgError ? (
                   <img
                     src="/assets/aistudio/Gemini_Generated_Image_5b15f622cdad4e6b_f878fee8.jpeg"
@@ -2016,7 +2039,7 @@ export default function App() {
                   <BookOpen className="w-4 h-4 text-[#1B4332]" aria-hidden="true" />
                 )}
               </span>
-              <span className="font-extrabold text-sm sm:text-base tracking-tight text-[#1B4332] dark:text-emerald-300 whitespace-nowrap">
+              <span className="font-display font-extrabold text-[13px] sm:text-[15px] tracking-tight text-[#1B4332] dark:text-emerald-300 whitespace-nowrap">
                 Buku Pakar Kopi
               </span>
             </button>
@@ -2028,7 +2051,7 @@ export default function App() {
                   id="active-block-select"
                   value={activeBlock.id}
                   onChange={(e) => setActiveBlockId(e.target.value)}
-                  className="hidden sm:block max-w-[165px] min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold truncate"
+                  className="hidden sm:block w-[140px] lg:w-[130px] xl:w-[155px] min-w-0 min-h-[36px] px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold truncate"
                 >
                   {blocks.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -2041,13 +2064,13 @@ export default function App() {
           </div>
 
           {/* Zone 2: Primary Desktop Navigation */}
-          <nav aria-label="Navigasi Utama" className="hidden lg:flex items-center gap-1 shrink-0">
+          <nav aria-label="Navigasi Utama" className="hidden lg:flex items-center gap-0.5 xl:gap-1 shrink-0">
             {navTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[38px] px-2.5 xl:px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                   activeTab === tab.id
                     ? 'bg-[#1B4332] text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2060,14 +2083,16 @@ export default function App() {
           </nav>
 
           {/* Zone 3: Compact Mode + Theme + Account Menu */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => void handleDetailModeToggle()}
-              className="hidden lg:flex min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 items-center gap-1.5 whitespace-nowrap shrink-0"
+              title={detailMode === 'profesional' ? 'Mode Profesional (klik untuk Sederhana)' : 'Mode Sederhana (klik untuk Profesional)'}
+              className="hidden lg:flex min-h-[36px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
-              <span>{detailMode === 'profesional' ? 'Mode Profesional' : 'Mode Sederhana'}</span>
+              <span className="xl:hidden">{detailMode === 'profesional' ? 'Pro' : 'Ringkas'}</span>
+              <span className="hidden xl:inline">{detailMode === 'profesional' ? 'Pro' : 'Sederhana'}</span>
             </button>
 
             <button
@@ -2075,17 +2100,24 @@ export default function App() {
               onClick={() => setPocketGuideOpen(true)}
               aria-label="Buka Buku Panduan Saku Offline"
               title="Buku Panduan Saku Offline"
-              className="min-h-[38px] px-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0 whitespace-nowrap"
+              className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] 2xl:px-2.5 flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-[#1B4332] dark:text-emerald-300 shrink-0 whitespace-nowrap"
             >
               <BookOpen className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden xl:inline">Panduan</span>
+              <span className="hidden 2xl:inline">Panduan</span>
             </button>
+
+            <ThemePicker
+              themeStyle={themeStyle}
+              themeMode={theme}
+              onChangeStyle={handleChangeThemeStyle}
+              onChangeMode={handleChangeThemeMode}
+            />
 
             <button
               type="button"
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Gelap'}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+              className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />
@@ -2099,11 +2131,12 @@ export default function App() {
                 type="button"
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-expanded={menuOpen}
-                className="min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                <span className="max-w-[96px] truncate">
+                <span className="hidden sm:inline max-w-[78px] truncate">
                   {activePersona === 'researcher_admin' ? 'Peneliti' : (userProfile.fullName || userProfile.displayName).split(' ')[0]}
                 </span>
+                <UserCircle2 className="w-4 h-4 sm:hidden text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
                 <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
 
@@ -2479,6 +2512,7 @@ export default function App() {
             onUpdateBlock={(updated) => handleSaveBlock(updated, false)}
             onOpenPocketGuide={() => setPocketGuideOpen(true)}
             isMandorView={isMandorOnActiveBlock}
+            themeStyle={themeStyle}
           />
         )}
 
@@ -2538,6 +2572,7 @@ export default function App() {
             onDeleteCashbook={handleDeleteCashbook}
             onSavePostHarvest={handleSavePostHarvest}
             onDeletePostHarvest={handleDeletePostHarvest}
+            themeStyle={themeStyle}
           />
         )}
         </Suspense>

@@ -67,7 +67,7 @@ export const MandorAccessModal: React.FC<MandorAccessModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-[#e7dfcf] bg-white shadow-xl overflow-hidden">
+      <div className="w-full max-w-md rounded-2xl border border-[#e7dfcf] bg-white dark:bg-slate-900 shadow-xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#efe7d8] bg-[#faf7f2] px-5 py-3.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">

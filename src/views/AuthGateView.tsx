@@ -11,11 +11,16 @@ import {
   CloudUpload,
 } from 'lucide-react';
 import { PWAInstallModalButton } from '../components/PWAInstallModal';
+import { ThemePicker } from '../components/ThemePicker';
+import type { ThemeMode, ThemeStyleId } from '../domain/themeEngine';
 import type { UserProfile } from '../types/coffee';
 
 interface AuthGateViewProps {
-  theme: 'light' | 'dark';
+  theme: ThemeMode;
+  themeStyle?: ThemeStyleId;
   onToggleTheme: () => void;
+  onChangeThemeStyle?: (style: ThemeStyleId) => void;
+  onChangeThemeMode?: (mode: ThemeMode) => void;
   authLoading: boolean;
   authError: string | null;
   pendingProfile: UserProfile | null;
@@ -29,7 +34,10 @@ interface AuthGateViewProps {
 
 export const AuthGateView: React.FC<AuthGateViewProps> = ({
   theme,
+  themeStyle = 'emerald',
   onToggleTheme,
+  onChangeThemeStyle,
+  onChangeThemeMode,
   authLoading,
   authError,
   pendingProfile,
@@ -51,14 +59,22 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] px-4 py-6 sm:py-10 transition-colors">
+    <div className="bpk-app-shell min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] px-4 py-6 sm:py-10 transition-colors">
       <div className="max-w-xl mx-auto space-y-6">
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2">
+          {onChangeThemeStyle && onChangeThemeMode && (
+            <ThemePicker
+              themeStyle={themeStyle}
+              themeMode={theme}
+              onChangeStyle={onChangeThemeStyle}
+              onChangeMode={onChangeThemeMode}
+            />
+          )}
           <button
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Gelap'}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
             {theme === 'dark' ? (
               <>

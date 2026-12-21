@@ -56,7 +56,7 @@ export const PocketGuideModal: React.FC<PocketGuideModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e7dfcf] bg-white shadow-xl">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#e7dfcf] bg-white dark:bg-slate-900 shadow-xl">
         <div className="flex items-center justify-between border-b border-[#efe7d8] bg-[#faf7f2] px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#4a3222] text-white">

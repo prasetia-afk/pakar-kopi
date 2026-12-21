@@ -6,14 +6,141 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Default Theme: Kebun Nusantara (emerald) */
+    --bpk-canvas: #fafaf7;
+    --bpk-surface: #ffffff;
+    --bpk-surface-alt: #f8fafc;
+    --bpk-border: #e2e8f0;
+    --bpk-border-strong: #cbd5e1;
+    --bpk-ink: #0f172a;
+    --bpk-muted: #475569;
+    --bpk-primary: #1b4332;
+    --bpk-primary-hover: #143326;
+    --bpk-primary-ink: #1b4332;
+    --bpk-primary-soft: #ecfdf5;
+    --bpk-primary-soft-border: #a7f3d0;
+    --bpk-header-bg: rgba(255, 255, 255, 0.94);
+    --bpk-grid-bg: none;
+  }
+
+  :root.dark {
+    --bpk-canvas: #0b1117;
+    --bpk-surface: #0f172a;
+    --bpk-surface-alt: #020617;
+    --bpk-border: #1e293b;
+    --bpk-border-strong: #334155;
+    --bpk-ink: #f1f5f9;
+    --bpk-muted: #94a3b8;
+    --bpk-primary: #1b4332;
+    --bpk-primary-hover: #143326;
+    --bpk-primary-ink: #6ee7b7;
+    --bpk-primary-soft: rgba(6, 78, 59, 0.35);
+    --bpk-primary-soft-border: #065f46;
+    --bpk-header-bg: rgba(15, 23, 42, 0.94);
+  }
+
+  /* Theme 2: Sangrai Klasik (roastery) — Editorial Heritage */
+  :root[data-theme-style="roastery"] {
+    --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+
+    --bpk-canvas: #f5efe6;
+    --bpk-surface: #fffdf8;
+    --bpk-surface-alt: #efe7da;
+    --bpk-border: #ded2c0;
+    --bpk-border-strong: #c9b9a3;
+    --bpk-ink: #241812;
+    --bpk-muted: #624d3f;
+    --bpk-primary: #5c2d16;
+    --bpk-primary-hover: #46200f;
+    --bpk-primary-ink: #6c3519;
+    --bpk-primary-soft: #f6e7d8;
+    --bpk-primary-soft-border: #dfbfa1;
+    --bpk-header-bg: rgba(255, 251, 244, 0.94);
+    --bpk-grid-bg: radial-gradient(circle at 12% 0%, rgba(160, 82, 45, 0.06), transparent 45%),
+      radial-gradient(circle at 90% 100%, rgba(92, 45, 22, 0.05), transparent 42%);
+  }
+
+  :root[data-theme-style="roastery"].dark {
+    --bpk-canvas: #140f0c;
+    --bpk-surface: #1e1612;
+    --bpk-surface-alt: #16100c;
+    --bpk-border: #342720;
+    --bpk-border-strong: #49382e;
+    --bpk-ink: #f5ece2;
+    --bpk-muted: #b8a393;
+    --bpk-primary: #7c3a1b;
+    --bpk-primary-hover: #934622;
+    --bpk-primary-ink: #e8b685;
+    --bpk-primary-soft: rgba(124, 58, 27, 0.28);
+    --bpk-primary-soft-border: #7c3a1b;
+    --bpk-header-bg: rgba(26, 19, 15, 0.94);
+    --bpk-grid-bg: radial-gradient(circle at 15% 0%, rgba(224, 161, 106, 0.08), transparent 45%);
+  }
+
+  /* Theme 3: Atlas Lab (atlas) — Precision Telemetry & Compact */
+  :root[data-theme-style="atlas"] {
+    --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+
+    --bpk-canvas: #eef3f6;
+    --bpk-surface: #ffffff;
+    --bpk-surface-alt: #f4f7fa;
+    --bpk-border: #cbd5e1;
+    --bpk-border-strong: #94a3b8;
+    --bpk-ink: #0b1924;
+    --bpk-muted: #425a6c;
+    --bpk-primary: #0c4a5e;
+    --bpk-primary-hover: #083747;
+    --bpk-primary-ink: #0c4a5e;
+    --bpk-primary-soft: #e0f2fe;
+    --bpk-primary-soft-border: #7dd3fc;
+    --bpk-header-bg: rgba(248, 251, 253, 0.94);
+    --bpk-grid-bg: radial-gradient(rgba(12, 74, 94, 0.12) 0.75px, transparent 0.75px);
+  }
+
+  :root[data-theme-style="atlas"].dark {
+    --bpk-canvas: #081217;
+    --bpk-surface: #0f1e26;
+    --bpk-surface-alt: #0b161d;
+    --bpk-border: #1e3440;
+    --bpk-border-strong: #2c4a5a;
+    --bpk-ink: #e6f2f8;
+    --bpk-muted: #8cb0c2;
+    --bpk-primary: #0369a1;
+    --bpk-primary-hover: #0284c7;
+    --bpk-primary-ink: #7dd3fc;
+    --bpk-primary-soft: rgba(3, 105, 161, 0.28);
+    --bpk-primary-soft-border: #0369a1;
+    --bpk-header-bg: rgba(11, 22, 29, 0.94);
+    --bpk-grid-bg: radial-gradient(rgba(56, 189, 248, 0.12) 0.75px, transparent 0.75px);
   }
 
   body {
     font-family: var(--font-body);
+    background-color: var(--bpk-canvas);
+    background-image: var(--bpk-grid-bg);
+    color: var(--bpk-ink);
+  }
+
+  :root[data-theme-style="atlas"] body {
+    background-size: 20px 20px;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+
+  :root[data-theme-style="roastery"] h1,
+  :root[data-theme-style="roastery"] h2 {
+    letter-spacing: -0.02em;
+  }
+
+  :root[data-theme-style="atlas"] h1,
+  :root[data-theme-style="atlas"] h2,
+  :root[data-theme-style="atlas"] h3 {
+    letter-spacing: -0.015em;
   }
 
   .font-mono, .tabular-nums {
@@ -21,12 +148,235 @@
   }
 }
 
+/* =========================================================================
+   Scoped Theme Surface, Accent & Space-Efficiency Remapping
+   (Applies cleanly outside @layer for deterministic Tailwind v4 specificity)
+   ========================================================================= */
+
+/* Shared non-default shell, brand & accent remapping */
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) body,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) .bpk-app-shell {
+  background-color: var(--bpk-canvas);
+  background-image: var(--bpk-grid-bg);
+  color: var(--bpk-ink);
+}
+
+:root[data-theme-style="atlas"] .bpk-app-shell {
+  background-size: 20px 20px;
+}
+
+/* Light-mode surface & border remapping */
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) header {
+  background-color: var(--bpk-header-bg);
+  border-color: var(--bpk-border);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) nav[aria-label="Navigasi Seluler"] {
+  background-color: var(--bpk-header-bg);
+  border-color: var(--bpk-border);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .bg-white {
+  background-color: var(--bpk-surface);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .bg-slate-50 {
+  background-color: var(--bpk-surface-alt);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .border-slate-200 {
+  border-color: var(--bpk-border);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .border-slate-300 {
+  border-color: var(--bpk-border-strong);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .text-slate-900 {
+  color: var(--bpk-ink);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .text-slate-600,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .text-slate-500 {
+  color: var(--bpk-muted);
+}
+
+/* Dark-mode surface & border remapping */
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark header,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark nav[aria-label="Navigasi Seluler"] {
+  background-color: var(--bpk-header-bg);
+  border-color: var(--bpk-border);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-\[\#0B1117\] {
+  background-color: var(--bpk-canvas);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-slate-900 {
+  background-color: var(--bpk-surface);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-slate-950,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-slate-800\/60,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-slate-800 {
+  background-color: var(--bpk-surface-alt);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:border-slate-800 {
+  border-color: var(--bpk-border);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:border-slate-700 {
+  border-color: var(--bpk-border-strong);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:text-\[\#F1F5F9\] {
+  color: var(--bpk-ink);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:text-slate-400,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:text-slate-300 {
+  color: var(--bpk-muted);
+}
+
+/* Harmonize warm-parchment utility classes in dark mode across all 3 themes */
+:root.dark .bg-\[\#faf7f2\],
+:root.dark .bg-\[\#fcfaf6\],
+:root.dark .bg-\[\#f3ede2\],
+:root.dark .bg-\[\#ebe3d3\],
+:root.dark .hover\:bg-\[\#faf7f2\]:hover,
+:root.dark .hover\:bg-\[\#f3ede2\]:hover,
+:root.dark .hover\:bg-\[\#ebe3d3\]:hover {
+  background-color: var(--bpk-surface-alt);
+}
+
+:root.dark .border-\[\#e7dfcf\],
+:root.dark .border-\[\#efe7d8\],
+:root.dark .border-\[\#d9ceb8\] {
+  border-color: var(--bpk-border);
+}
+
+:root.dark .text-\[\#2f2118\] {
+  color: var(--bpk-ink);
+}
+
+:root.dark .text-\[\#4d3c2e\],
+:root.dark .text-\[\#5a4635\],
+:root.dark .text-\[\#6d5948\] {
+  color: var(--bpk-muted);
+}
+
+/* Primary Brand Color & Hover Remapping (buttons, active tabs, links, highlights) */
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) .bg-\[\#1B4332\] {
+  background-color: var(--bpk-primary);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) .hover\:bg-\[\#143326\]:hover {
+  background-color: var(--bpk-primary-hover);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) .text-\[\#1B4332\] {
+  color: var(--bpk-primary-ink);
+}
+
+/* Keep strong dark brand ink on solid white buttons (e.g. hero CTA) in dark mode */
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .bg-white.text-\[\#1B4332\] {
+  color: var(--bpk-primary);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) .border-\[\#1B4332\] {
+  border-color: var(--bpk-primary);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]) .accent-\[\#1B4332\] {
+  accent-color: var(--bpk-primary);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:text-emerald-300,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:text-emerald-400 {
+  color: var(--bpk-primary-ink);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .bg-emerald-50 {
+  background-color: var(--bpk-primary-soft);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .border-emerald-200,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .border-emerald-300 {
+  border-color: var(--bpk-primary-soft-border);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .text-emerald-800,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]):not(.dark) .text-emerald-700 {
+  color: var(--bpk-primary-ink);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-emerald-950\/30,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:bg-emerald-950\/40 {
+  background-color: var(--bpk-primary-soft);
+}
+
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:border-emerald-800,
+:root:is([data-theme-style="roastery"], [data-theme-style="atlas"]).dark .dark\:border-emerald-900 {
+  border-color: var(--bpk-primary-soft-border);
+}
+
+/* Signature editorial touch for Sangrai Klasik: crisp heritage corners & warm subtle header accent */
+:root[data-theme-style="roastery"] header {
+  border-top: 2px solid var(--bpk-primary);
+}
+
+:root[data-theme-style="roastery"] .rounded-2xl {
+  border-radius: 0.75rem;
+}
+
+:root[data-theme-style="roastery"] .rounded-xl {
+  border-radius: 0.55rem;
+}
+
+/* Signature precision lab touch for Atlas Lab: architectural corners + compact space-efficient rhythm */
+:root[data-theme-style="atlas"] header {
+  height: 3.5rem;
+  border-bottom-width: 1px;
+  border-top: 2px solid var(--bpk-primary);
+}
+
+:root[data-theme-style="atlas"] .rounded-2xl {
+  border-radius: 0.5rem;
+}
+
+:root[data-theme-style="atlas"] .rounded-xl {
+  border-radius: 0.375rem;
+}
+
+:root[data-theme-style="atlas"] main {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+:root[data-theme-style="atlas"] main > div > :not(:first-child),
+:root[data-theme-style="atlas"] main > :not(:first-child) {
+  margin-top: 0.75rem;
+}
+
+:root[data-theme-style="atlas"] main section.rounded-2xl,
+:root[data-theme-style="atlas"] main div.rounded-2xl {
+  padding: 0.75rem 0.875rem;
+}
+
+:root[data-theme-style="atlas"] nav[aria-label="Navigasi Seluler"] {
+  height: 3.5rem;
+}
+
+/* Preserve clean white paper & dark ink when printing PDF/reports */
 @media print {
   .no-print {
     display: none !important;
   }
-  body {
+  body,
+  .bpk-app-shell {
     background: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
   }
 }

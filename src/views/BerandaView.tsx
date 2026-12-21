@@ -18,6 +18,8 @@ import {
   ThermometerSun,
 } from 'lucide-react';
 import heroPlantationImg from '../assets/images/coffee_hero_plantation_1797351340493.jpg';
+import roasteryHeroImg from '../assets/images/roastery_hero_bg_1797871350321.jpg';
+import atlasHeroImg from '../assets/images/atlas_hero_bg_1797871352149.jpg';
 import { LocationPickerModal, type LocationPickerTab } from '../components/LocationPickerModal';
 import { SeasonCalendarCard } from '../components/SeasonCalendarCard';
 import { DualBarChart } from '../components/SimpleCharts';
@@ -51,6 +53,7 @@ import type {
   MainTabId,
   WeatherSummary,
 } from '../types/coffee';
+import type { ThemeStyleId } from '../domain/themeEngine';
 
 interface BerandaViewProps {
   block: CoffeeBlock;
@@ -70,6 +73,7 @@ interface BerandaViewProps {
   onUpdateBlock: (updated: CoffeeBlock) => Promise<void>;
   onOpenPocketGuide?: () => void;
   isMandorView?: boolean;
+  themeStyle?: ThemeStyleId;
 }
 
 export const BerandaView: React.FC<BerandaViewProps> = ({
@@ -90,6 +94,7 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
   onUpdateBlock,
   onOpenPocketGuide,
   isMandorView = false,
+  themeStyle = 'emerald',
 }) => {
   const readAnnStorageKey = `bpk_read_announcements_v1_${userUid || 'anon'}`;
   const [heroImgError, setHeroImgError] = useState(false);
@@ -316,28 +321,67 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
     });
   };
 
-  return (
-    <div className="space-y-4">
-      {/* Hero Banner with Single Dominant Action */}
-      <section className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-[#1B4332] text-white">
+  const isRoastery = themeStyle === 'roastery';
+  const isAtlas = themeStyle === 'atlas';
+  const heroMedia = isRoastery
+    ? {
+        src: roasteryHeroImg,
+        alt: 'Kebun kopi nusantara saat senja keemasan dengan pondok penjemuran kayu',
+        baseBg: 'bg-[#2C160C]',
+        overlay: 'from-[#1F0F08]/92 via-[#3E1F10]/78 to-[#5C2D16]/45',
+        kickerColor: 'text-amber-200',
+        metaColor: 'text-amber-100/90',
+      }
+    : isAtlas
+      ? {
+          src: atlasHeroImg,
+          alt: 'Foto udara hamparan kontur kebun kopi dataran tinggi berkabut biru',
+          baseBg: 'bg-[#081A24]',
+          overlay: 'from-[#06151E]/92 via-[#0C3547]/78 to-[#0C4A5E]/45',
+          kickerColor: 'text-sky-200',
+          metaColor: 'text-sky-100/90',
+        }
+      : {
+          src: heroPlantationImg,
+          alt: 'Hamparan kebun kopi arabika di bawah naungan pohon lamtoro',
+          baseBg: 'bg-[#1B4332]',
+          overlay: 'from-[#0F291E]/95 via-[#1B4332]/85 to-[#1B4332]/65',
+          kickerColor: 'text-emerald-200',
+          metaColor: 'text-emerald-100/90',
+        };
+
+  const heroSection = (
+      <section
+        className={`relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 ${heroMedia.baseBg} text-white ${
+          isRoastery ? 'h-full flex flex-col justify-end' : ''
+        }`}
+      >
         {!heroImgError && (
           <img
-            src={heroPlantationImg}
-            alt="Hamparan kebun kopi arabika di bawah naungan pohon lamtoro"
+            src={heroMedia.src}
+            alt={heroMedia.alt}
             referrerPolicy="no-referrer"
             onError={() => setHeroImgError(true)}
-            className="absolute inset-0 w-full h-full object-cover opacity-55"
+            className="absolute inset-0 w-full h-full object-cover opacity-70"
           />
         )}
-        <div className="relative z-10 bg-gradient-to-r from-[#0F291E]/95 via-[#1B4332]/85 to-[#1B4332]/65 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div
+          className={`relative z-10 bg-gradient-to-r ${heroMedia.overlay} ${
+            isRoastery
+              ? 'h-full p-4 sm:p-6 flex flex-col justify-between gap-4'
+              : isAtlas
+                ? 'p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3'
+                : 'p-4 sm:p-5 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4'
+          }`}
+        >
           <div className="space-y-1.5 max-w-2xl">
-            <p className="text-xs font-medium text-emerald-200">
+            <p className={`text-xs font-medium ${heroMedia.kickerColor}`}>
               {block.villageName || 'Kebun Kopi Binaan'} · {block.farmerGroup || coopSettings.coopName}
             </p>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
               {block.blockName}
             </h1>
-            <p className="text-xs text-emerald-100/90 font-mono tabular-nums">
+            <p className={`text-xs ${heroMedia.metaColor} font-mono tabular-nums`}>
               {cultivar.name} · {formatNumber(block.areaHa, 2)} ha · {formatNumber(block.treeCount, 0)} pokok ·{' '}
               {block.elevationMdpl} mdpl · Naungan {block.shadePercent ?? 30}%
             </p>
@@ -372,9 +416,13 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
         </div>
       </section>
+  );
 
-      {/* 4-Column KPI Strip directly below Hero */}
-      <section aria-label="Ringkasan Kinerja Blok" className="space-y-2">
+  const kpiSection = (
+      <section
+        aria-label="Ringkasan Kinerja Blok"
+        className={`space-y-2 ${isRoastery ? 'h-full flex flex-col justify-between' : ''}`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
             Ringkasan Kinerja Blok · {periodLabel}
@@ -405,7 +453,11 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+        <div
+          className={`grid gap-2.5 ${
+            isRoastery ? 'grid-cols-2 flex-1' : 'grid-cols-2 lg:grid-cols-4 sm:gap-3.5'
+          }`}
+        >
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-3.5 space-y-0.5">
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Green Bean (12,5% KA)</p>
             <p className="text-base sm:text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
@@ -468,8 +520,9 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
         </div>
       </section>
+  );
 
-      {/* Quick Actions & Agenda (Full-width balanced strip, zero height mismatch) */}
+  const quickActionsSection = (
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -608,8 +661,9 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
         )}
       </section>
+  );
 
-      {/* Weather Gatekeeper Panel (Full-width Collapsible Bar & Balanced 2-Zone Expanded Grid) */}
+  const weatherSection = (
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <button
@@ -791,8 +845,9 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
         )}
       </section>
+  );
 
-      {/* Kalender Musim & Pengingat Agronomi Otomatis */}
+  const calendarSection = (
       <SeasonCalendarCard
         block={block}
         fertilizations={fertilizations}
@@ -800,12 +855,12 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
         weatherRegimeOverride={weather?.recommendedRegime}
         defaultOpen={false}
       />
+  );
 
-      {/* Announcements & Cooperative Dues */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+  const announcementsSection = (
         <section
           aria-label="Papan Pengumuman dan Jadwal Kelompok Tani"
-          className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3"
+          className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col gap-3"
         >
           <div className="flex flex-wrap items-start sm:items-center justify-between gap-2.5">
             <div>
@@ -923,10 +978,12 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
             </div>
           )}
         </section>
+  );
 
+  const duesSection = (
         <section
           aria-label="Status Iuran Kas Bulanan Saya"
-          className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-3"
+          className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between gap-3"
         >
           <div className="space-y-2.5">
             <div className="flex items-start justify-between gap-2">
@@ -1042,9 +1099,9 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
             </p>
           )}
         </section>
-      </div>
+  );
 
-      {/* Collapsible Charts */}
+  const chartsSection = (
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <button
@@ -1133,9 +1190,10 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
           </div>
         )}
       </section>
+  );
 
-      {/* Compact Professional Agronomy & Phenology Summary */}
-      {detailMode === 'profesional' && (
+  const phenologySection =
+      detailMode === 'profesional' ? (
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1221,6 +1279,67 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
             </div>
           )}
         </section>
+      ) : null;
+
+  return (
+    <div className={isAtlas ? 'space-y-3' : 'space-y-4'}>
+      {isRoastery ? (
+        <>
+          {/* Sangrai Klasik: Editorial Split-Masthead Magazine Ledger */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            <div className="lg:col-span-7">{heroSection}</div>
+            <div className="lg:col-span-5">{kpiSection}</div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            <div className="lg:col-span-8">{announcementsSection}</div>
+            <div className="lg:col-span-4">{duesSection}</div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-6">{weatherSection}</div>
+            <div className="lg:col-span-6">{calendarSection}</div>
+          </div>
+
+          {quickActionsSection}
+          {chartsSection}
+          {phenologySection}
+        </>
+      ) : isAtlas ? (
+        <>
+          {/* Atlas Lab: Mission-Control Telemetry Cockpit with Sticky Action Rail */}
+          {heroSection}
+          {kpiSection}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+            <div className="lg:col-span-8 space-y-3 min-w-0">
+              {weatherSection}
+              {chartsSection}
+              {phenologySection}
+              {announcementsSection}
+            </div>
+            <aside className="lg:col-span-4 space-y-3 lg:sticky lg:top-[4.25rem] min-w-0">
+              {quickActionsSection}
+              {calendarSection}
+              {duesSection}
+            </aside>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Kebun Nusantara (Default): Classic Balanced Botanical Flow */}
+          {heroSection}
+          {kpiSection}
+          {quickActionsSection}
+          {weatherSection}
+          {calendarSection}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            <div className="lg:col-span-7">{announcementsSection}</div>
+            <div className="lg:col-span-5">{duesSection}</div>
+          </div>
+          {chartsSection}
+          {phenologySection}
+        </>
       )}
 
       {showLocationPicker && (

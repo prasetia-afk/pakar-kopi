@@ -263,7 +263,7 @@ export const PostHarvestTracker: React.FC<PostHarvestTrackerProps> = ({
   };
 
   return (
-    <section className="rounded-2xl border border-[#e7dfcf] bg-white shadow-xs overflow-hidden">
+    <section className="rounded-2xl border border-[#e7dfcf] bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
       <button
         type="button"
         onClick={() => setIsOpen((v) => !v)}
@@ -530,7 +530,7 @@ export const PostHarvestTracker: React.FC<PostHarvestTrackerProps> = ({
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-xl border border-[#e7dfcf] overflow-hidden my-auto">
+          <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 shadow-xl border border-[#e7dfcf] overflow-hidden my-auto">
             <div className="flex items-center justify-between border-b border-[#efe7d8] px-5 py-3.5">
               <h4 className="text-sm font-bold text-[#2f2118]">
                 {editingId ? 'Edit Batch Pasca-Panen' : 'Tambah Batch Pasca-Panen'}

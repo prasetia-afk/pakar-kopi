@@ -1078,61 +1078,83 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
 
       {/* Perbandingan Kelompok Perlakuan Riset & Benchmark Antar-Petani (Year + Search + Bounded Table) */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Perbandingan Kinerja per Kelompok Perlakuan Riset &amp; Blok ({searchedBenchmarkRows.length})
           </h2>
-          <div className="flex flex-wrap gap-2 no-print">
-            <select
-              aria-label="Filter tahun data kinerja riset"
-              value={String(benchmarkYear)}
-              onChange={(e) => setBenchmarkYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
-            >
-              <option value="all">Semua Tahun (Kumulatif)</option>
-              {availableDataYears.map((y) => (
-                <option key={y} value={String(y)}>Tahun {y}</option>
-              ))}
-            </select>
-            <select
-              aria-label="Filter spesies kopi"
-              value={speciesFilter}
-              onChange={(e) => setSpeciesFilter(e.target.value as typeof speciesFilter)}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-            >
-              <option value="all">Semua Spesies</option>
-              <option value="arabika">Arabika</option>
-              <option value="robusta">Robusta</option>
-              <option value="liberika">Liberika</option>
-              <option value="tidak_diketahui">Tidak Diketahui / Campur</option>
-            </select>
-            <button
-              type="button"
-              onClick={handleExportBenchmarkXlsx}
-              disabled={searchedBenchmarkRows.length === 0}
-              className="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              Excel Benchmark (.xlsx)
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExportResearchDataset('xlsx')}
-              disabled={exportingDataset || filteredBlocks.length === 0}
-              className="min-h-[36px] px-3 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-950/50 flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              {exportingDataset ? 'Menyiapkan...' : 'Dataset Riset (.xlsx)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExportResearchDataset('csv')}
-              disabled={exportingDataset || filteredBlocks.length === 0}
-              className="min-h-[36px] px-3 py-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-950/50 flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-              SPSS / R (.csv)
-            </button>
+          <div className="w-full lg:w-auto flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2 no-print">
+            {/* Row 1 on mobile: 2-column balanced filter selects */}
+            <div className="grid grid-cols-2 gap-1.5 lg:flex lg:items-center lg:gap-2">
+              <select
+                aria-label="Filter tahun data kinerja riset"
+                value={String(benchmarkYear)}
+                onChange={(e) => setBenchmarkYear(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                className="w-full lg:w-auto min-w-0 min-h-[36px] px-2 lg:px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] sm:text-xs font-mono truncate"
+              >
+                <option value="all">Semua Tahun</option>
+                {availableDataYears.map((y) => (
+                  <option key={y} value={String(y)}>Tahun {y}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter spesies kopi"
+                value={speciesFilter}
+                onChange={(e) => setSpeciesFilter(e.target.value as typeof speciesFilter)}
+                className="w-full lg:w-auto min-w-0 min-h-[36px] px-2 lg:px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] sm:text-xs truncate"
+              >
+                <option value="all">Semua Spesies</option>
+                <option value="arabika">Arabika</option>
+                <option value="robusta">Robusta</option>
+                <option value="liberika">Liberika</option>
+                <option value="tidak_diketahui">Campur / Lainnya</option>
+              </select>
+            </div>
+
+            {/* Row 2 on mobile: 3-column compact export action tiles */}
+            <div className="grid grid-cols-3 gap-1.5 lg:flex lg:items-center lg:gap-2">
+              <button
+                type="button"
+                aria-label="Unduh Excel Benchmark (.xlsx)"
+                onClick={handleExportBenchmarkXlsx}
+                disabled={searchedBenchmarkRows.length === 0}
+                className="w-full lg:w-auto min-h-[42px] lg:min-h-[36px] px-1.5 lg:px-3 py-1.5 lg:py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] lg:text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 flex flex-col lg:flex-row items-center justify-center gap-0.5 lg:gap-1.5 text-center leading-tight disabled:opacity-50"
+              >
+                <span className="inline-flex items-center gap-1 lg:gap-1.5">
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="lg:hidden">Benchmark</span>
+                  <span className="hidden lg:inline">Excel Benchmark (.xlsx)</span>
+                </span>
+                <span className="lg:hidden text-[10px] font-mono text-slate-500 dark:text-slate-400">.xlsx</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Unduh Dataset Riset (.xlsx)"
+                onClick={() => void handleExportResearchDataset('xlsx')}
+                disabled={exportingDataset || filteredBlocks.length === 0}
+                className="w-full lg:w-auto min-h-[42px] lg:min-h-[36px] px-1.5 lg:px-3 py-1.5 lg:py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 text-[11px] lg:text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-950/50 flex flex-col lg:flex-row items-center justify-center gap-0.5 lg:gap-1.5 text-center leading-tight disabled:opacity-50"
+              >
+                <span className="inline-flex items-center gap-1 lg:gap-1.5">
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="lg:hidden">{exportingDataset ? 'Proses...' : 'Dataset'}</span>
+                  <span className="hidden lg:inline">{exportingDataset ? 'Menyiapkan...' : 'Dataset Riset (.xlsx)'}</span>
+                </span>
+                <span className="lg:hidden text-[10px] font-mono text-emerald-700/80 dark:text-emerald-300/80">.xlsx</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Unduh Dataset SPSS / R (.csv)"
+                onClick={() => void handleExportResearchDataset('csv')}
+                disabled={exportingDataset || filteredBlocks.length === 0}
+                className="w-full lg:w-auto min-h-[42px] lg:min-h-[36px] px-1.5 lg:px-3 py-1.5 lg:py-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-300 text-[11px] lg:text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-950/50 flex flex-col lg:flex-row items-center justify-center gap-0.5 lg:gap-1.5 text-center leading-tight disabled:opacity-50"
+              >
+                <span className="inline-flex items-center gap-1 lg:gap-1.5">
+                  <FileDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="lg:hidden">SPSS / R</span>
+                  <span className="hidden lg:inline">SPSS / R (.csv)</span>
+                </span>
+                <span className="lg:hidden text-[10px] font-mono text-indigo-700/80 dark:text-indigo-300/80">.csv</span>
+              </button>
+            </div>
           </div>
         </div>
 

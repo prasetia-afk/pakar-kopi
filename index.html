@@ -27,23 +27,30 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
     <script>
       (function () {
         try {
-          if (localStorage.getItem('bpk_theme_v1') === 'dark') {
-            document.documentElement.classList.add('dark');
-            document.documentElement.dataset.theme = 'dark';
-            document.documentElement.style.colorScheme = 'dark';
-            var m = document.querySelector('meta[name="theme-color"]');
-            if (m) m.setAttribute('content', '#0B1117');
-          } else {
-            document.documentElement.classList.remove('dark');
-            document.documentElement.dataset.theme = 'light';
-            document.documentElement.style.colorScheme = 'light';
-          }
+          var mode = localStorage.getItem('bpk_theme_v1') === 'dark' ? 'dark' : 'light';
+          var rawStyle = localStorage.getItem('bpk_theme_style_v1');
+          var style =
+            rawStyle === 'roastery' || rawStyle === 'atlas' || rawStyle === 'emerald'
+              ? rawStyle
+              : 'emerald';
+          var metaColors = {
+            emerald: { light: '#1B4332', dark: '#0B1117' },
+            roastery: { light: '#5C2D16', dark: '#140F0C' },
+            atlas: { light: '#0C4A5E', dark: '#081217' },
+          };
+          var root = document.documentElement;
+          root.classList.toggle('dark', mode === 'dark');
+          root.dataset.theme = mode;
+          root.dataset.themeStyle = style;
+          root.style.colorScheme = mode;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', metaColors[style][mode]);
         } catch (e) {}
       })();
     </script>

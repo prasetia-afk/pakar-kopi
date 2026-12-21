@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import dryingParchmentImg from '../assets/images/coffee_parchment_drying_1797351342478.jpg';
+import roasteryHarvestImg from '../assets/images/roastery_harvest_clean_1797871375673.jpg';
+import atlasHarvestImg from '../assets/images/atlas_harvest_clean_1797871377247.jpg';
 import { DualBarChart } from '../components/SimpleCharts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { HarvestQuickModal } from '../components/HarvestQuickModal';
 import { PdfApprovalModal } from '../components/PdfApprovalModal';
 import { PostHarvestTracker } from '../components/PostHarvestTracker';
 import { SelectWithManual } from '../components/SelectWithManual';
+import type { ThemeStyleId } from '../domain/themeEngine';
 import { fetchWeatherHybridSafe } from '../utils/locationWeatherClient';
 import { buildFarmerCashflowPdfModel, type ReportApprovalOptions } from '../domain/pdfReportData';
 import { generateFarmerCashflowPdf } from '../lib/pdfGenerator';
@@ -52,6 +56,7 @@ interface PanenKasViewProps {
   onDeleteCashbook: (entryId: string) => Promise<void>;
   onSavePostHarvest?: (log: PostHarvestLog, isNew: boolean) => Promise<void>;
   onDeletePostHarvest?: (id: string) => Promise<void>;
+  themeStyle?: ThemeStyleId;
 }
 
 const PROCESS_LABELS: Record<ProcessMethod, string> = {
@@ -81,6 +86,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   onDeleteCashbook,
   onSavePostHarvest,
   onDeletePostHarvest,
+  themeStyle = 'emerald',
 }) => {
   const currentYear = new Date().getFullYear();
   const availablePeriodYears = useMemo(
@@ -526,11 +532,23 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
           <div className="lg:col-span-4 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col">
             {!dryingImgError && (
               <img
-                src={dryingParchmentImg}
-                alt="Penjemuran gabah kopi di para-para bambu"
+                src={
+                  themeStyle === 'roastery'
+                    ? roasteryHarvestImg
+                    : themeStyle === 'atlas'
+                      ? atlasHarvestImg
+                      : dryingParchmentImg
+                }
+                alt={
+                  themeStyle === 'roastery'
+                    ? 'Karung goni berisi biji kopi gabah kering dan sendok tembaga di meja sortir kayu'
+                    : themeStyle === 'atlas'
+                      ? 'Meja laboratorium kendali mutu biji kopi dengan nampan stainless dan timbangan digital'
+                      : 'Penjemuran gabah kopi di para-para bambu'
+                }
                 referrerPolicy="no-referrer"
                 onError={() => setDryingImgError(true)}
-                className="w-full h-32 object-cover"
+                className="w-full h-36 object-cover"
               />
             )}
             <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
@@ -952,173 +970,37 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
         )}
       </div>
 
-      {/* Modal Catat Panen Kopi (Top-safe Sticky Header + Scrollable Body) */}
-      {showHarvestModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="harv-modal-title"
-          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/55 p-2.5 sm:p-4 overflow-y-auto"
-        >
-          <form
-            onSubmit={handleHarvestSubmit}
-            className="w-full max-w-xl my-auto max-h-[92dvh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xl"
-          >
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 bg-white dark:bg-slate-900">
-              <h3 id="harv-modal-title" className="text-base font-bold text-slate-900 dark:text-white">
-                {editingHarvest ? 'Edit Catatan Panen Kopi' : 'Catat Panen Kopi (<30 Detik)'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowHarvestModal(false)}
-                aria-label="Tutup form catat panen"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-              {harvestError && (
-                <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-                  {harvestError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="harv-date" className="block text-xs font-semibold mb-1">Tanggal Panen</label>
-                  <input id="harv-date" type="date" required value={hDate} onChange={(e) => setHDate(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
-                </div>
-                <div>
-                  <label htmlFor="harv-cherry" className="block text-xs font-semibold mb-1">Berat Cherry Segar (kg)</label>
-                  <input
-                    id="harv-cherry"
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={hCherryKg}
-                    onChange={(e) => setHCherryKg(sanitizeDecimalDraft(e.target.value))}
-                    placeholder="Contoh: 500 atau 125,5"
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="harv-red" className="block text-xs font-semibold mb-1">Persentase Petik Merah (%)</label>
-                  <input
-                    id="harv-red"
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={hRedPct}
-                    onChange={(e) => setHRedPct(sanitizeDecimalDraft(e.target.value))}
-                    placeholder="Contoh: 95 atau 92,5"
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="harv-proc" className="block text-xs font-semibold mb-1">Metode Pengolahan</label>
-                  <SelectWithManual
-                    id="harv-proc"
-                    value={hProcess}
-                    onChange={(v) => setHProcess(v as ProcessMethod)}
-                    options={Object.entries(PROCESS_LABELS).map(([k, label]) => ({ value: k, label }))}
-                    manualPlaceholder="Contoh: Anaerobic Natural / Wine Process"
-                    maxLength={60}
-                    required
-                  />
-                </div>
-                {!isMandorView && (
-                  <>
-                    <div>
-                      <label htmlFor="harv-unit" className="block text-xs font-semibold mb-1">Satuan Harga Jual</label>
-                      <SelectWithManual
-                        id="harv-unit"
-                        value={hPriceUnit}
-                        onChange={(v) => setHPriceUnit(v)}
-                        options={[
-                          { value: 'green_bean', label: 'Harga Green Bean (Rp/kg)' },
-                          { value: 'parchment_hs', label: 'Harga Gabah / Parchment HS (Rp/kg)' },
-                          { value: 'cherry', label: 'Harga Gelondong Merah (Rp/kg)' },
-                        ]}
-                        manualPlaceholder="Contoh: Rp/kg kopi asalan / gelondong kering"
-                        manualHint="Untuk satuan manual, estimasi omzet memakai basis berat cherry segar."
-                        maxLength={40}
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="harv-price" className="block text-xs font-semibold mb-1">Harga Jual (Rp/kg)</label>
-                      <input
-                        id="harv-price"
-                        type="text"
-                        inputMode="decimal"
-                        required
-                        value={hPrice}
-                        onChange={(e) => setHPrice(sanitizeDecimalDraft(e.target.value))}
-                        placeholder="Contoh: 105000 atau 105000,5"
-                        className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
-                      />
-                    </div>
-                  </>
-                )}
-                <div>
-                  <label htmlFor="harv-moist" className="block text-xs font-semibold mb-1">Kadar Air Green Bean (%)</label>
-                  <input
-                    id="harv-moist"
-                    type="text"
-                    inputMode="decimal"
-                    value={hMoisturePct}
-                    onChange={(e) => setHMoisturePct(sanitizeDecimalDraft(e.target.value))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="harv-defect" className="block text-xs font-semibold mb-1">Estimasi Cacat / Defect (%)</label>
-                  <input
-                    id="harv-defect"
-                    type="text"
-                    inputMode="decimal"
-                    value={hDefectPct}
-                    onChange={(e) => setHDefectPct(sanitizeDecimalDraft(e.target.value))}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="harv-notes" className="block text-xs font-semibold mb-1">Catatan Lot / Penjemuran (Opsional)</label>
-                <input id="harv-notes" type="text" maxLength={500} value={hNotes} onChange={(e) => setHNotes(e.target.value)} placeholder="Contoh: Lot #2 fermentasi 18 jam, jemur para-para 11 hari" className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs space-y-1">
-                <p className="font-bold text-emerald-900 dark:text-emerald-200">Pratinjau Konversi Otomatis Sebelum Simpan:</p>
-                <p className="font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
-                  Gabah (HS): {formatNumber(previewConv.parchmentHsKg, 1)} kg · Green Bean (12,5% KA):{' '}
-                  <strong>{formatNumber(previewConv.greenBeanKg, 1)} kg</strong> (Rendemen {previewConv.effectiveRendemenPercent}%)
-                </p>
-                <p className="font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
-                  Mutu: {previewConv.qualityTier}
-                  {!isMandorView && (
-                    <>
-                      {' '}· Total Masuk Buku Kas: <strong>{formatIdr(previewConv.grossRevenueIdr)}</strong>
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 shrink-0 bg-white dark:bg-slate-900">
-              <button type="button" onClick={() => setShowHarvestModal(false)} className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold">
-                Batal
-              </button>
-              <button type="submit" disabled={savingHarvest} className="min-h-[40px] px-4 py-2 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] disabled:opacity-60">
-                {savingHarvest ? 'Menyimpan...' : 'Simpan Panen & Masuk Kas'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Modal Catat Panen Kopi (<30 Detik) — 3 Desain Kreatif Sesuai Tema */}
+      <HarvestQuickModal
+        open={showHarvestModal}
+        themeStyle={themeStyle}
+        block={block}
+        editingHarvest={editingHarvest}
+        isMandorView={isMandorView}
+        hDate={hDate}
+        hCherryKg={hCherryKg}
+        hRedPct={hRedPct}
+        hProcess={hProcess}
+        hDefectPct={hDefectPct}
+        hMoisturePct={hMoisturePct}
+        hPriceUnit={hPriceUnit}
+        hPrice={hPrice}
+        hNotes={hNotes}
+        harvestError={harvestError}
+        savingHarvest={savingHarvest}
+        previewConv={previewConv}
+        onChangeDate={setHDate}
+        onChangeCherryKg={setHCherryKg}
+        onChangeRedPct={setHRedPct}
+        onChangeProcess={setHProcess}
+        onChangeDefectPct={setHDefectPct}
+        onChangeMoisturePct={setHMoisturePct}
+        onChangePriceUnit={setHPriceUnit}
+        onChangePrice={setHPrice}
+        onChangeNotes={setHNotes}
+        onClose={() => setShowHarvestModal(false)}
+        onSubmit={handleHarvestSubmit}
+      />
 
       {/* Modal Tambah / Edit Transaksi Kas Manual (Top-safe & Scrollable) */}
       {showCashModal && (

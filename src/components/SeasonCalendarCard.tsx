@@ -17,8 +17,7 @@ import {
   type AgronomyEventKind,
 } from '../domain/agronomyCalendarEngine';
 import { MONTH_FULL_ID } from '../domain/coopAnalyticsEngine';
-import { downloadTextFile, formatShortDate } from '../utils/formatters';
-import { sanitizeFilenamePart } from '../utils/xlsxExport';
+import { downloadTextFile, formatShortDate, sanitizeFilenamePart } from '../utils/formatters';
 
 const MONTH_SHORT_ID = MONTH_FULL_ID.map((m) => m.slice(0, 3));
 

@@ -155,6 +155,11 @@ export default defineConfig(() => {
                 priority: 24,
               },
               {
+                name: 'xlsx-vendor',
+                test: /node_modules[\\/]xlsx[\\/]/,
+                priority: 22,
+              },
+              {
                 name: 'firebase-core',
                 test: /node_modules[\\/](firebase|@firebase)[\\/]/,
                 priority: 20,

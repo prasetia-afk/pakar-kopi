@@ -72,12 +72,7 @@ export function createXlsxWorkbook(sheets: XlsxSheetSpec[]): XLSX.WorkBook {
   return wb;
 }
 
-export function sanitizeFilenamePart(raw: string): string {
-  return (raw || 'data')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 60) || 'data';
-}
+export { sanitizeFilenamePart } from './formatters';
 
 export function downloadXlsxWorkbook(filename: string, sheets: XlsxSheetSpec[]): void {
   const safeName = filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`;

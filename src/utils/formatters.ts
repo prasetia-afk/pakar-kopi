@@ -54,3 +54,11 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   URL.revokeObjectURL(url);
 }
 
+export function sanitizeFilenamePart(raw: string): string {
+  return (raw || 'data')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || 'data';
+}
+
+

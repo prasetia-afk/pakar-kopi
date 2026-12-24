@@ -9,6 +9,7 @@ import {
   Sun,
   Compass,
   CloudUpload,
+  WifiOff,
 } from 'lucide-react';
 import { PWAInstallModalButton } from '../components/PWAInstallModal';
 import { ThemePicker } from '../components/ThemePicker';
@@ -212,6 +213,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </li>
             </ul>
 
+            {!isOnline && (
+              <div
+                role="status"
+                className="p-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+              >
+                <WifiOff className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Perangkat sedang tanpa jaringan. Login Google memerlukan internet sekali di awal; gunakan{' '}
+                  <strong>Pratinjau Mode Petani</strong> di bawah untuk langsung memakai kalkulator, panduan saku, dan pencatatan secara offline.
+                </span>
+              </div>
+            )}
+
             {authError && (
               <div
                 role="alert"
@@ -281,13 +295,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
               <button
                 type="submit"
-                disabled={authLoading}
+                disabled={authLoading || !isOnline}
                 className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#1B4332] hover:bg-[#143326] text-white text-sm font-bold transition-colors disabled:opacity-60 flex items-center justify-center gap-2.5"
               >
                 <span className="w-6 h-6 rounded-full bg-white text-[#1B4332] font-extrabold text-xs flex items-center justify-center">
                   G
                 </span>
-                <span>{authLoading ? 'Menghubungkan ke Google...' : 'Daftar / Masuk dengan Google'}</span>
+                <span>
+                  {!isOnline
+                    ? 'Login Google (Butuh Internet)'
+                    : authLoading
+                      ? 'Menghubungkan ke Google...'
+                      : 'Daftar / Masuk dengan Google'}
+                </span>
               </button>
             </form>
 
@@ -299,10 +319,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <button
                 type="button"
                 onClick={() => onEnterDemoMode()}
-                className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
+                className={`w-full min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 ${
+                  !isOnline
+                    ? 'bg-[#1B4332] hover:bg-[#143326] text-white'
+                    : 'border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
               >
-                <Compass className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
-                Pratinjau Mode Petani
+                <Compass className={`w-4 h-4 ${!isOnline ? 'text-white' : 'text-[#1B4332] dark:text-emerald-400'}`} aria-hidden="true" />
+                {!isOnline ? 'Buka Pratinjau Mode Petani (Offline)' : 'Pratinjau Mode Petani'}
               </button>
             </div>
           </section>

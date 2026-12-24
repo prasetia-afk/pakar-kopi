@@ -211,12 +211,16 @@ export async function flushOfflineOutbox(uid: string): Promise<{
       const ref = doc(db, item.collectionPath, item.docId);
       const isUserProfileDoc = item.collectionPath === 'users';
       const isDueDoc = item.collectionPath === 'coop_dues';
+      const isAnnouncementDoc = item.collectionPath === 'coop_announcements';
+      const isCoopSettingsDoc = item.collectionPath === 'coop_settings';
       const needsUpdatedAt =
         item.collectionPath === 'blocks' ||
         item.collectionPath.endsWith('/hotspot_trees') ||
         item.collectionPath.endsWith('/post_harvest_logs') ||
         isUserProfileDoc ||
-        isDueDoc;
+        isDueDoc ||
+        isAnnouncementDoc ||
+        isCoopSettingsDoc;
 
       if (item.action === 'delete') {
         await deleteDoc(ref);
@@ -254,7 +258,7 @@ export async function flushOfflineOutbox(uid: string): Promise<{
         const cleaned = resolveOutboxPayload(item.payload, 'set', deleteField());
         await setDoc(ref, {
           ...cleaned,
-          ...(isDueDoc ? {} : { createdAt: serverTimestamp() }),
+          ...(isDueDoc || isCoopSettingsDoc ? {} : { createdAt: serverTimestamp() }),
           ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
         });
       }
@@ -411,12 +415,41 @@ export async function updateOwnUserProfile(
   uid: string,
   patch: Partial<Pick<UserProfile, 'displayName' | 'fullName' | 'villageName' | 'farmerGroup' | 'detailMode'>>
 ): Promise<void> {
+  const cleanPatch = sanitizeFirestorePayload(patch as Record<string, unknown>);
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOfflineItem(
+      {
+        ownerUid: uid,
+        collectionPath: 'users',
+        docId: uid,
+        action: 'update',
+        payload: cleanPatch,
+        label: 'Perbarui profil / preferensi tampilan',
+      },
+      uid
+    );
+    return;
+  }
   try {
     await updateDoc(doc(db, 'users', uid), {
-      ...patch,
+      ...cleanPatch,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      enqueueOfflineItem(
+        {
+          ownerUid: uid,
+          collectionPath: 'users',
+          docId: uid,
+          action: 'update',
+          payload: cleanPatch,
+          label: 'Perbarui profil / preferensi tampilan',
+        },
+        uid
+      );
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
@@ -962,7 +995,11 @@ export async function saveCloudDue(due: CoopDueRecord, adminUid: string): Promis
   }
 }
 
-export async function saveCloudAnnouncement(ann: CoopAnnouncement, isNew: boolean): Promise<void> {
+export async function saveCloudAnnouncement(
+  ann: CoopAnnouncement,
+  isNew: boolean,
+  actorUid?: string
+): Promise<void> {
   const clean = {
     title: ann.title,
     body: ann.body,
@@ -971,6 +1008,30 @@ export async function saveCloudAnnouncement(ann: CoopAnnouncement, isNew: boolea
     ...(ann.location ? { location: ann.location } : isNew ? {} : { location: deleteField() }),
     ...(ann.targetGroup ? { targetGroup: ann.targetGroup } : isNew ? {} : { targetGroup: deleteField() }),
   };
+  const queueUid = actorUid || ann.authorUid;
+  const outboxPayload = {
+    title: ann.title,
+    body: ann.body,
+    category: ann.category,
+    ...(ann.eventDate ? { eventDate: ann.eventDate } : isNew ? {} : { eventDate: '__BPK_DELETE_FIELD__' }),
+    ...(ann.location ? { location: ann.location } : isNew ? {} : { location: '__BPK_DELETE_FIELD__' }),
+    ...(ann.targetGroup ? { targetGroup: ann.targetGroup } : isNew ? {} : { targetGroup: '__BPK_DELETE_FIELD__' }),
+    ...(isNew ? { authorUid: ann.authorUid } : {}),
+  };
+  if (typeof navigator !== 'undefined' && !navigator.onLine && queueUid) {
+    enqueueOfflineItem(
+      {
+        ownerUid: queueUid,
+        collectionPath: 'coop_announcements',
+        docId: ann.id,
+        action: isNew ? 'set' : 'update',
+        payload: outboxPayload,
+        label: `${isNew ? 'Terbitkan' : 'Perbarui'} pengumuman ${ann.title.slice(0, 40)}`,
+      },
+      queueUid
+    );
+    return;
+  }
   try {
     const ref = doc(db, 'coop_announcements', ann.id);
     if (isNew) {
@@ -987,14 +1048,56 @@ export async function saveCloudAnnouncement(ann: CoopAnnouncement, isNew: boolea
       });
     }
   } catch (error) {
+    if (isOfflineOrNetworkError(error) && queueUid) {
+      enqueueOfflineItem(
+        {
+          ownerUid: queueUid,
+          collectionPath: 'coop_announcements',
+          docId: ann.id,
+          action: isNew ? 'set' : 'update',
+          payload: outboxPayload,
+          label: `${isNew ? 'Terbitkan' : 'Perbarui'} pengumuman ${ann.title.slice(0, 40)}`,
+        },
+        queueUid
+      );
+      return;
+    }
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, `coop_announcements/${ann.id}`);
   }
 }
 
-export async function deleteCloudAnnouncement(id: string): Promise<void> {
+export async function deleteCloudAnnouncement(id: string, actorUid?: string): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine && actorUid) {
+    enqueueOfflineItem(
+      {
+        ownerUid: actorUid,
+        collectionPath: 'coop_announcements',
+        docId: id,
+        action: 'delete',
+        payload: {},
+        label: 'Hapus pengumuman koperasi',
+      },
+      actorUid
+    );
+    return;
+  }
   try {
     await deleteDoc(doc(db, 'coop_announcements', id));
   } catch (error) {
+    if (isOfflineOrNetworkError(error) && actorUid) {
+      enqueueOfflineItem(
+        {
+          ownerUid: actorUid,
+          collectionPath: 'coop_announcements',
+          docId: id,
+          action: 'delete',
+          payload: {},
+          label: 'Hapus pengumuman koperasi',
+        },
+        actorUid
+      );
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, `coop_announcements/${id}`);
   }
 }
@@ -1006,12 +1109,40 @@ export async function saveCloudCoopSettings(settings: CoopSettings, actorUid: st
     dueDayOfMonth: Math.max(1, Math.min(28, Math.round(settings.dueDayOfMonth))),
     updatedBy: actorUid,
   };
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOfflineItem(
+      {
+        ownerUid: actorUid,
+        collectionPath: 'coop_settings',
+        docId: 'default',
+        action: 'set',
+        payload,
+        label: 'Pengaturan koperasi & iuran',
+      },
+      actorUid
+    );
+    return;
+  }
   try {
     await setDoc(doc(db, 'coop_settings', 'default'), {
       ...payload,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isOfflineOrNetworkError(error)) {
+      enqueueOfflineItem(
+        {
+          ownerUid: actorUid,
+          collectionPath: 'coop_settings',
+          docId: 'default',
+          action: 'set',
+          payload,
+          label: 'Pengaturan koperasi & iuran',
+        },
+        actorUid
+      );
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'coop_settings/default');
   }
 }

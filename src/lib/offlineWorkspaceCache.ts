@@ -142,6 +142,7 @@ function normalizeCachedWorkspace(parsed: Partial<CachedCloudWorkspace> | null, 
     cashbookByBlock: parsed.cashbookByBlock || {},
     fieldLogsByBlock: parsed.fieldLogsByBlock || {},
     hotspotsByBlock: parsed.hotspotsByBlock || {},
+    postHarvestLogsByBlock: parsed.postHarvestLogsByBlock || {},
     cachedAtIso: typeof parsed.cachedAtIso === 'string' ? parsed.cachedAtIso : new Date().toISOString(),
     lastServerVerifiedAtIso:
       typeof parsed.lastServerVerifiedAtIso === 'string' ? parsed.lastServerVerifiedAtIso : new Date().toISOString(),
@@ -162,6 +163,7 @@ function sanitizeWorkspace(workspace: CachedCloudWorkspace): CachedCloudWorkspac
     cashbookByBlock: sanitizeForLocalCache(workspace.cashbookByBlock),
     fieldLogsByBlock: sanitizeForLocalCache(workspace.fieldLogsByBlock),
     hotspotsByBlock: sanitizeForLocalCache(workspace.hotspotsByBlock),
+    postHarvestLogsByBlock: sanitizeForLocalCache(workspace.postHarvestLogsByBlock || {}),
   };
 }
 

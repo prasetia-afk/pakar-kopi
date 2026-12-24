@@ -98,6 +98,14 @@ import {
   updateCachedUserProfileStatus,
   type CachedCloudWorkspace,
 } from './lib/offlineWorkspaceCache';
+import {
+  applyOfflineAppUpdate,
+  getOfflineReadinessSnapshot,
+  inspectCachedOfflineMedia,
+  subscribeOfflineReadiness,
+  warmOfflineMediaAssets,
+  type OfflineReadinessSnapshot,
+} from './lib/offlineAssets';
 import { auth, googleProvider } from './lib/firebase';
 import type {
   CashbookEntry,
@@ -308,6 +316,9 @@ export default function App() {
   const [researchDataLoading, setResearchDataLoading] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [offlineReadiness, setOfflineReadiness] = useState<OfflineReadinessSnapshot>(() =>
+    getOfflineReadinessSnapshot()
+  );
   const [blockModalMode, setBlockModalMode] = useState<'create' | 'edit' | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
@@ -354,6 +365,14 @@ export default function App() {
     }
     setOutbox(readOfflineOutbox(userProfile.uid));
   }, [isDemoMode, userProfile?.uid]);
+
+  useEffect(() => {
+    const unsub = subscribeOfflineReadiness(() => {
+      setOfflineReadiness(getOfflineReadinessSnapshot());
+    });
+    void inspectCachedOfflineMedia();
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     if (!appLockConfig?.enabled || !appLockConfig.lockOnBackground) return;
@@ -1593,10 +1612,15 @@ export default function App() {
   const handleSaveAnnouncement = async (ann: CoopAnnouncement, isNew: boolean) => {
     try {
       if (!isDemoMode) {
-        await saveCloudAnnouncement(ann, isNew);
+        await saveCloudAnnouncement(ann, isNew, userProfile?.uid);
+        if (userProfile) setOutbox(readOfflineOutbox(userProfile.uid));
       }
       setAnnouncements((prev) => (isNew ? [ann, ...prev] : prev.map((a) => (a.id === ann.id ? ann : a))));
-      showNotice('Pengumuman koperasi berhasil diterbitkan.');
+      showNotice(
+        !isDemoMode && !isOnline
+          ? 'Pengumuman disimpan ke antrean offline dan akan diterbitkan saat online.'
+          : 'Pengumuman koperasi berhasil diterbitkan.'
+      );
     } catch (err) {
       const msg = formatUiError(err, 'Gagal menerbitkan pengumuman.');
       showErrorNotice(msg);
@@ -1607,10 +1631,15 @@ export default function App() {
   const handleDeleteAnnouncement = async (id: string) => {
     try {
       if (!isDemoMode) {
-        await deleteCloudAnnouncement(id);
+        await deleteCloudAnnouncement(id, userProfile?.uid);
+        if (userProfile) setOutbox(readOfflineOutbox(userProfile.uid));
       }
       setAnnouncements((prev) => prev.filter((a) => a.id !== id));
-      showNotice('Pengumuman dihapus.');
+      showNotice(
+        !isDemoMode && !isOnline
+          ? 'Penghapusan pengumuman diantrekan untuk sinkronisasi cloud.'
+          : 'Pengumuman dihapus.'
+      );
     } catch (err) {
       showErrorNotice(formatUiError(err, 'Gagal menghapus pengumuman.'));
     }
@@ -1621,9 +1650,14 @@ export default function App() {
     try {
       if (!isDemoMode) {
         await saveCloudCoopSettings(settings, userProfile.uid);
+        setOutbox(readOfflineOutbox(userProfile.uid));
       }
       setCoopSettings({ ...settings, updatedBy: userProfile.uid });
-      showNotice('Pengaturan koperasi & nominal iuran berhasil disimpan.');
+      showNotice(
+        !isDemoMode && !isOnline
+          ? 'Pengaturan koperasi disimpan ke antrean offline.'
+          : 'Pengaturan koperasi & nominal iuran berhasil disimpan.'
+      );
     } catch (err) {
       const msg = formatUiError(err, 'Gagal menyimpan pengaturan koperasi.');
       showErrorNotice(msg);
@@ -1641,12 +1675,17 @@ export default function App() {
     try {
       if (!isDemoMode) {
         await updateOwnUserProfile(userProfile.uid, patch);
+        setOutbox(readOfflineOutbox(userProfile.uid));
       }
       setUserProfile((prev) => (prev ? { ...prev, ...patch } : prev));
       setMembers((prev) =>
         prev.map((m) => (m.uid === userProfile.uid ? { ...m, ...patch } : m))
       );
-      showNotice('Profil Anda berhasil diperbarui.');
+      showNotice(
+        !isDemoMode && !isOnline
+          ? 'Profil diperbarui lokal dan akan disinkronkan saat online.'
+          : 'Profil Anda berhasil diperbarui.'
+      );
     } catch (err) {
       const msg = formatUiError(err, 'Gagal memperbarui profil Anda.');
       showErrorNotice(msg);
@@ -1660,9 +1699,23 @@ export default function App() {
     if (!isDemoMode && userProfile) {
       try {
         await updateOwnUserProfile(userProfile.uid, { detailMode: next });
+        setOutbox(readOfflineOutbox(userProfile.uid));
       } catch (err) {
         showErrorNotice(formatUiError(err, 'Gagal menyimpan preferensi tampilan.'));
       }
+    }
+  };
+
+  const handleWarmOfflineAssets = async () => {
+    if (!isOnline) {
+      showErrorNotice('Hubungkan ke internet sebentar untuk mengunduh foto & aset mode offline.');
+      return;
+    }
+    const res = await warmOfflineMediaAssets();
+    if (res.failed === 0) {
+      showNotice(`Seluruh ${res.cached} foto & aset offline siap digunakan tanpa sinyal.`);
+    } else {
+      showErrorNotice(`${res.cached} dari ${res.total} aset tersimpan. ${res.failed} gambar belum berhasil diunduh.`);
     }
   };
 
@@ -2277,6 +2330,23 @@ export default function App() {
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => void handleWarmOfflineAssets()}
+                    disabled={offlineReadiness.isWarmingMedia}
+                    className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 disabled:opacity-60"
+                  >
+                    <span className="flex items-center gap-2">
+                      <WifiOff className="w-3.5 h-3.5 text-[#1B4332] dark:text-emerald-400" aria-hidden="true" />
+                      <span>
+                        {offlineReadiness.isWarmingMedia ? 'Mengunduh Aset...' : 'Siapkan Aset Offline'}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                      {offlineReadiness.mediaCachedCount}/{offlineReadiness.mediaTotalCount}
+                    </span>
+                  </button>
+
                   <div className="px-2 py-1">
                     <PWAInstallModalButton variant="compact" />
                   </div>
@@ -2329,17 +2399,32 @@ export default function App() {
 
       {/* Main Content Container */}
       <main className="max-w-7xl mx-auto px-3 sm:px-5 py-3.5 sm:py-4 space-y-4">
-        {(!isOnline || outbox.length > 0 || isOfflineSession) && !isDemoMode && (
+        {offlineReadiness.swState === 'update_available' && (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200 no-print">
+            <span>Versi terbaru aplikasi siap digunakan offline. Muat ulang untuk memperbarui.</span>
+            <button
+              type="button"
+              onClick={() => void applyOfflineAppUpdate()}
+              className="px-3 py-1 rounded-lg bg-[#1B4332] text-white font-semibold"
+            >
+              Perbarui Sekarang
+            </button>
+          </div>
+        )}
+
+        {(!isOnline || (!isDemoMode && (outbox.length > 0 || isOfflineSession))) && (
           <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 no-print">
             <span className="flex items-center gap-2">
               <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>
                 {!isOnline
-                  ? 'Mode Offline Lapangan aktif — semua modul agronomi & pencatatan tetap berjalan penuh dan otomatis tersinkron saat sinyal kembali.'
+                  ? isDemoMode
+                    ? 'Mode Tanpa Jaringan aktif — seluruh modul agronomi & pratinjau tersimpan lokal di perangkat.'
+                    : 'Mode Offline Lapangan aktif — semua modul agronomi & pencatatan tetap berjalan penuh dan otomatis tersinkron saat sinyal kembali.'
                   : outbox.length > 0
                     ? `${outbox.length} catatan tersimpan di antrean offline menunggu sinkronisasi cloud.`
                     : 'Menampilkan salinan data offline terakhir — siap disinkronkan dengan cloud.'}
-                {isOfflineSession && lastServerVerifiedAtIso
+                {!isDemoMode && isOfflineSession && lastServerVerifiedAtIso
                   ? ` (Terakhir diverifikasi server: ${new Date(lastServerVerifiedAtIso).toLocaleString('id-ID', {
                       day: '2-digit',
                       month: 'short',
@@ -2349,7 +2434,7 @@ export default function App() {
                   : ''}
               </span>
             </span>
-            {isOnline && (outbox.length > 0 || isOfflineSession) && (
+            {isOnline && !isDemoMode && (outbox.length > 0 || isOfflineSession) && (
               <button
                 type="button"
                 onClick={() => void handleFlushOutbox()}

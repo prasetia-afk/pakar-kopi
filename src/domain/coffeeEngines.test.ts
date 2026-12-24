@@ -640,8 +640,15 @@ import {
 import {
   getOutboxStorageKey,
   isServerTimestampNewer,
+  readCachedCloudWorkspace,
+  saveCachedCloudWorkspace,
   toIsoTimestamp,
 } from '../lib/offlineWorkspaceCache';
+import {
+  buildWeatherCacheKey,
+  readCachedWeatherSummary,
+  saveCachedWeatherSummary,
+} from '../utils/locationWeatherClient';
 
 test('year-filtered KPI helpers prevent silent multi-year summation', () => {
   const harvests = [
@@ -1441,6 +1448,97 @@ test('researchDatasetEngine aggregates NPK/MgO/B2O3, OPT incidence, HPP, shrink,
   assert.ok(csv.startsWith('\uFEFF"block_id","block_name",'));
   assert.ok(csv.includes('"\'=Blok Uji"'), 'CSV must neutralize formula injection');
   assert.ok(csv.includes('12.2'), 'CSV must keep dot decimal for SPSS/R');
+});
+
+test('offlineWorkspaceCache preserves postHarvestLogsByBlock and weather cache round-trips offline', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+    get length() {
+      return store.size;
+    },
+  } as Storage;
+
+  try {
+    const blk = DEMO_BLOCKS[0];
+    const phLog = DEMO_POST_HARVEST_LOGS[0];
+    const saveRes = saveCachedCloudWorkspace({
+      uid: 'u_offline_test',
+      userProfile: {
+        uid: 'u_offline_test',
+        email: 'petani@example.com',
+        displayName: 'Petani Uji',
+        role: 'farmer_binaan',
+        approvalStatus: 'approved',
+        detailMode: 'sederhana',
+      },
+      coopSettings: DEMO_COOP_SETTINGS,
+      announcements: [],
+      dues: [],
+      members: [],
+      blocks: [blk],
+      activeBlockId: blk.id,
+      fertilizationsByBlock: {},
+      harvestsByBlock: {},
+      cashbookByBlock: {},
+      fieldLogsByBlock: {},
+      hotspotsByBlock: {},
+      postHarvestLogsByBlock: { [blk.id]: [phLog] },
+      cachedAtIso: '2026-12-24T08:00:00.000Z',
+      lastServerVerifiedAtIso: '2026-12-24T08:00:00.000Z',
+    });
+    assert.equal(saveRes.ok, true);
+
+    const restored = readCachedCloudWorkspace('u_offline_test');
+    assert.ok(restored);
+    assert.equal(restored.postHarvestLogsByBlock?.[blk.id]?.length, 1);
+    assert.equal(restored.postHarvestLogsByBlock?.[blk.id]?.[0]?.id, phLog.id);
+
+    const weatherKey = buildWeatherCacheKey(-7.2465, 110.0954, '33.23.09.2001');
+    assert.equal(weatherKey, 'bpk_weather_cache_v1_-7.25_110.10_33.23.09.2001');
+
+    saveCachedWeatherSummary(-7.2465, 110.0954, '33.23.09.2001', {
+      latitude: -7.2465,
+      longitude: 110.0954,
+      fetchedAt: '2026-12-24T07:00:00.000Z',
+      total5DayRainMm: 22.5,
+      recommendedRegime: 'optimal',
+      advisory: 'Kondisi jemur cukup baik.',
+      sourceMode: 'bmkg_hybrid',
+      adm4Code: '33.23.09.2001',
+      days: [
+        {
+          date: '2026-12-24',
+          tempMax: 27,
+          tempMin: 18,
+          precipitationMm: 2.5,
+          weatherCode: 1,
+          source: 'bmkg',
+        },
+      ],
+    });
+    const weatherCached = readCachedWeatherSummary(-7.2461, 110.0952, '33.23.09.2001');
+    assert.ok(weatherCached);
+    assert.equal(weatherCached.summary.total5DayRainMm, 22.5);
+    assert.equal(weatherCached.summary.days[0].source, 'bmkg');
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });
 
 

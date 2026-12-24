@@ -90,6 +90,66 @@ export async function fetchIpLocationSafe(): Promise<IpLocationResult> {
   throw new Error('Perkiraan lokasi jaringan tidak merespons. Pilih titik di Peta / Satelit atau Desa BMKG.');
 }
 
+const WEATHER_CACHE_PREFIX = 'bpk_weather_cache_v1_';
+
+export interface CachedWeatherRecord {
+  summary: WeatherSummary;
+  savedAtIso: string;
+}
+
+export function buildWeatherCacheKey(lat: number, lng: number, adm4Code?: string): string {
+  const rLat = Number.isFinite(lat) ? lat.toFixed(2) : '0.00';
+  const rLng = Number.isFinite(lng) ? lng.toFixed(2) : '0.00';
+  const adm = normalizeBmkgAdm4(adm4Code) || 'none';
+  return `${WEATHER_CACHE_PREFIX}${rLat}_${rLng}_${adm}`;
+}
+
+export function readCachedWeatherSummary(
+  lat: number,
+  lng: number,
+  adm4Code?: string
+): CachedWeatherRecord | null {
+  if (typeof localStorage === 'undefined') return null;
+  const exactKey = buildWeatherCacheKey(lat, lng, adm4Code);
+  try {
+    const raw = localStorage.getItem(exactKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedWeatherRecord>;
+    if (!parsed?.summary || !Array.isArray(parsed.summary.days) || parsed.summary.days.length === 0) {
+      return null;
+    }
+    return {
+      summary: parsed.summary,
+      savedAtIso:
+        typeof parsed.savedAtIso === 'string'
+          ? parsed.savedAtIso
+          : parsed.summary.fetchedAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedWeatherSummary(
+  lat: number,
+  lng: number,
+  adm4Code: string | undefined,
+  summary: WeatherSummary
+): void {
+  if (typeof localStorage === 'undefined') return;
+  if (!summary || !Array.isArray(summary.days) || summary.days.length === 0) return;
+  const key = buildWeatherCacheKey(lat, lng, adm4Code);
+  try {
+    const record: CachedWeatherRecord = {
+      summary,
+      savedAtIso: summary.fetchedAt || new Date().toISOString(),
+    };
+    localStorage.setItem(key, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota errors for optional weather cache
+  }
+}
+
 export async function fetchWeatherHybridSafe(params: {
   lat: number;
   lng: number;
@@ -99,19 +159,42 @@ export async function fetchWeatherHybridSafe(params: {
 }): Promise<WeatherSummary> {
   const { lat, lng, adm4Code, forceRefresh = false, signal } = params;
   const cleanAdm4 = normalizeBmkgAdm4(adm4Code);
+  const cached = readCachedWeatherSummary(lat, lng, cleanAdm4);
+
+  const annotateCached = (record: CachedWeatherRecord): WeatherSummary => {
+    const savedLabel = new Date(record.savedAtIso).toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const baseNote = record.summary.bmkgNote ? `${record.summary.bmkgNote} ` : '';
+    return {
+      ...record.summary,
+      bmkgNote: `${baseNote}Data cuaca offline (tersimpan ${savedLabel}).`.trim(),
+    };
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (cached) return annotateCached(cached);
+    throw new Error('Perangkat sedang offline dan belum ada data cuaca tersimpan untuk lokasi ini.');
+  }
 
   const query = new URLSearchParams({
     lat: String(lat),
     lng: String(lng),
-    t: String(Date.now()),
   });
   if (cleanAdm4) query.set('adm4', cleanAdm4);
-  if (forceRefresh) query.set('refresh', '1');
+  if (forceRefresh) {
+    query.set('refresh', '1');
+    query.set('t', String(Date.now()));
+  }
 
   let serverErrorMsg: string | undefined;
   try {
     const apiRes = await safeFetchJson<WeatherSummary & { error?: string }>(`/api/weather?${query.toString()}`, { signal });
     if (apiRes.ok && apiRes.data && Array.isArray(apiRes.data.days) && apiRes.data.days.length > 0) {
+      saveCachedWeatherSummary(lat, lng, cleanAdm4, apiRes.data);
       return apiRes.data;
     }
     serverErrorMsg = apiRes.errorMessage;
@@ -174,10 +257,11 @@ export async function fetchWeatherHybridSafe(params: {
   }
 
   if (openMeteoDays.length === 0 && bmkgDays.length === 0) {
+    if (cached) return annotateCached(cached);
     throw new Error(serverErrorMsg || 'Layanan prakiraan cuaca tidak merespons saat ini.');
   }
 
-  return mergeHybrid5DayForecast({
+  const merged = mergeHybrid5DayForecast({
     bmkgDays,
     openMeteoDays,
     latitude: lat,
@@ -191,4 +275,6 @@ export async function fetchWeatherHybridSafe(params: {
         : undefined,
     bmkgCentroid,
   });
+  saveCachedWeatherSummary(lat, lng, cleanAdm4, merged);
+  return merged;
 }

@@ -106,6 +106,11 @@ import {
   warmOfflineMediaAssets,
   type OfflineReadinessSnapshot,
 } from './lib/offlineAssets';
+import {
+  getNextRetryDelayMs,
+  isChunkLoadError,
+  overlayPendingOutboxOnWorkspace,
+} from './lib/offlineOutboxEngine';
 import { auth, googleProvider } from './lib/firebase';
 import type {
   CashbookEntry,
@@ -129,17 +134,67 @@ import { AuthGateView } from './views/AuthGateView';
 import { BerandaView } from './views/BerandaView';
 import { OnboardingBlockView } from './views/OnboardingBlockView';
 
-const DokterKopiView = lazy(() =>
-  import('./views/DokterKopiView').then((m) => ({ default: m.DokterKopiView }))
+function lazyWithChunkRetry<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+  key: string
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const flagKey = `bpk_chunk_reload_${key}`;
+    try {
+      const mod = await loader();
+      try {
+        sessionStorage.removeItem(flagKey);
+      } catch {
+        // ignore storage restrictions
+      }
+      return mod;
+    } catch (err) {
+      const canReload =
+        typeof window !== 'undefined' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        isChunkLoadError(err);
+      let alreadyReloaded = false;
+      try {
+        alreadyReloaded = sessionStorage.getItem(flagKey) === '1';
+      } catch {
+        alreadyReloaded = true;
+      }
+      if (canReload && !alreadyReloaded) {
+        try {
+          sessionStorage.setItem(flagKey, '1');
+        } catch {
+          // ignore
+        }
+        await applyOfflineAppUpdate().catch(() => {
+          window.location.reload();
+        });
+        return new Promise<{ default: T }>(() => {
+          // Wait for reload triggered by update/fallback
+        });
+      }
+      throw err;
+    }
+  });
+}
+
+const DokterKopiView = lazyWithChunkRetry(
+  () => import('./views/DokterKopiView').then((m) => ({ default: m.DokterKopiView })),
+  'dokter'
 );
-const KebunPupukView = lazy(() =>
-  import('./views/KebunPupukView').then((m) => ({ default: m.KebunPupukView }))
+const KebunPupukView = lazyWithChunkRetry(
+  () => import('./views/KebunPupukView').then((m) => ({ default: m.KebunPupukView })),
+  'kebun'
 );
-const PanenKasView = lazy(() =>
-  import('./views/PanenKasView').then((m) => ({ default: m.PanenKasView }))
+const PanenKasView = lazyWithChunkRetry(
+  () => import('./views/PanenKasView').then((m) => ({ default: m.PanenKasView })),
+  'panen'
 );
-const ResearcherDashboardView = lazy(() =>
-  import('./views/ResearcherDashboardView').then((m) => ({ default: m.ResearcherDashboardView }))
+const ResearcherDashboardView = lazyWithChunkRetry(
+  () =>
+    import('./views/ResearcherDashboardView').then((m) => ({
+      default: m.ResearcherDashboardView,
+    })),
+  'peneliti'
 );
 import type { SyncedResearchSnapshot } from './views/ResearcherDashboardView';
 
@@ -341,6 +396,24 @@ export default function App() {
   activeBlockIdRef.current = activeBlockId;
   const harvestsByBlockRef = useRef(harvestsByBlock);
   harvestsByBlockRef.current = harvestsByBlock;
+  const outboxRef = useRef<OfflineOutboxItem[]>(outbox);
+  outboxRef.current = outbox;
+  const userProfileRef = useRef<UserProfile | null>(userProfile);
+  userProfileRef.current = userProfile;
+  const isOfflineSessionRef = useRef(isOfflineSession);
+  isOfflineSessionRef.current = isOfflineSession;
+  const blocksRef = useRef<CoffeeBlock[]>(blocks);
+  blocksRef.current = blocks;
+  const wasOnlineRef = useRef(isOnline);
+  const syncBackoffRef = useRef<{
+    attempts: number;
+    pausedForPermission: boolean;
+    timerId: number | null;
+  }>({
+    attempts: 0,
+    pausedForPermission: false,
+    timerId: null,
+  });
 
   const lockOwnerUid = userProfile?.uid || (isDemoMode ? DEMO_USER_UID : '');
   const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(null);
@@ -600,94 +673,117 @@ export default function App() {
   ]);
 
   // Load cloud workspace for an approved Firebase user (active block only on initial load)
-  const hydrateCloudWorkspace = useCallback(async (profile: UserProfile) => {
-    const isAdmin = profile.role === 'researcher_admin';
-    const bundle = await loadCloudCoopBundle(profile.uid, isAdmin, profile.email);
-    setCoopSettings(bundle.settings);
-    setAnnouncements(bundle.announcements);
-    setDues(bundle.dues);
-    const nextMembers = isAdmin ? bundle.members : [profile];
-    setMembers(nextMembers);
-    setBlocks(bundle.blocks);
-    researchLoadedRef.current = new Set();
+  const hydrateCloudWorkspace = useCallback(
+    async (profile: UserProfile, pendingOutboxOverride?: OfflineOutboxItem[]) => {
+      const isAdmin = profile.role === 'researcher_admin';
+      const bundle = await loadCloudCoopBundle(profile.uid, isAdmin, profile.email);
+      const pendingOutbox = pendingOutboxOverride ?? readOfflineOutbox(profile.uid);
+      const baseMembers = isAdmin ? bundle.members : [profile];
+      researchLoadedRef.current = new Set();
 
-    let fertMap: Record<string, FertilizationLog[]> = {};
-    let harvMap: Record<string, HarvestLog[]> = {};
-    let cashMap: Record<string, CashbookEntry[]> = {};
-    let flogMap: Record<string, FieldLog[]> = {};
-    let hsMap: Record<string, HotspotTree[]> = {};
-    let phMap: Record<string, PostHarvestLog[]> = {};
-    let resolvedActiveId = '';
-    const truncatedNotes: string[] = [...(bundle.truncatedCollections || [])];
+      let fertMap: Record<string, FertilizationLog[]> = {};
+      let harvMap: Record<string, HarvestLog[]> = {};
+      let cashMap: Record<string, CashbookEntry[]> = {};
+      let flogMap: Record<string, FieldLog[]> = {};
+      let hsMap: Record<string, HotspotTree[]> = {};
+      let phMap: Record<string, PostHarvestLog[]> = {};
+      let resolvedActiveId = '';
+      const truncatedNotes: string[] = [...(bundle.truncatedCollections || [])];
 
-    if (bundle.blocks.length > 0) {
-      const prevActive = activeBlockIdRef.current;
-      const initBlock =
-        (prevActive && bundle.blocks.find((b) => b.id === prevActive)) || bundle.blocks[0];
-      resolvedActiveId = initBlock.id;
-      const isMandorInit = !isAdmin && initBlock.ownerUid !== profile.uid;
-      const details = await loadCloudBlockDetails(resolvedActiveId, { skipCashbook: isMandorInit });
-      fertMap[resolvedActiveId] = details.fertilizations;
-      harvMap[resolvedActiveId] = details.harvests;
-      cashMap[resolvedActiveId] = details.cashbook;
-      flogMap[resolvedActiveId] = details.fieldLogs;
-      hsMap[resolvedActiveId] = details.hotspots;
-      phMap[resolvedActiveId] = details.postHarvestLogs;
-      researchLoadedRef.current.add(resolvedActiveId);
-      if (details.truncated.length > 0) {
-        truncatedNotes.push(...details.truncated.map((name) => `${name} (blok aktif)`));
+      if (bundle.blocks.length > 0) {
+        const prevActive = activeBlockIdRef.current;
+        const initBlock =
+          (prevActive && bundle.blocks.find((b) => b.id === prevActive)) || bundle.blocks[0];
+        resolvedActiveId = initBlock.id;
+        const isMandorInit = !isAdmin && initBlock.ownerUid !== profile.uid;
+        const details = await loadCloudBlockDetails(resolvedActiveId, { skipCashbook: isMandorInit });
+        fertMap[resolvedActiveId] = details.fertilizations;
+        harvMap[resolvedActiveId] = details.harvests;
+        cashMap[resolvedActiveId] = details.cashbook;
+        flogMap[resolvedActiveId] = details.fieldLogs;
+        hsMap[resolvedActiveId] = details.hotspots;
+        phMap[resolvedActiveId] = details.postHarvestLogs;
+        researchLoadedRef.current.add(resolvedActiveId);
+        if (details.truncated.length > 0) {
+          truncatedNotes.push(...details.truncated.map((name) => `${name} (blok aktif)`));
+        }
       }
 
-      setFertilizationsByBlock(fertMap);
-      setHarvestsByBlock(harvMap);
-      setCashbookByBlock(cashMap);
-      setFieldLogsByBlock(flogMap);
-      setHotspotsByBlock(hsMap);
-      setPostHarvestLogsByBlock(phMap);
-      setActiveBlockId(resolvedActiveId);
-    } else {
-      setFertilizationsByBlock({});
-      setHarvestsByBlock({});
-      setCashbookByBlock({});
-      setFieldLogsByBlock({});
-      setHotspotsByBlock({});
-      setPostHarvestLogsByBlock({});
-      setActiveBlockId('');
-    }
+      const overlaid = overlayPendingOutboxOnWorkspace(
+        {
+          userProfile: profile,
+          coopSettings: bundle.settings,
+          announcements: bundle.announcements,
+          dues: bundle.dues,
+          members: baseMembers,
+          blocks: bundle.blocks,
+          fertilizationsByBlock: fertMap,
+          harvestsByBlock: harvMap,
+          cashbookByBlock: cashMap,
+          fieldLogsByBlock: flogMap,
+          hotspotsByBlock: hsMap,
+          postHarvestLogsByBlock: phMap,
+        },
+        pendingOutbox
+      );
 
-    const nowIso = new Date().toISOString();
-    const cacheRes = saveCachedCloudWorkspace({
-      uid: profile.uid,
-      userProfile: profile,
-      coopSettings: bundle.settings,
-      announcements: bundle.announcements,
-      dues: bundle.dues,
-      members: nextMembers,
-      blocks: bundle.blocks,
-      activeBlockId: resolvedActiveId,
-      fertilizationsByBlock: fertMap,
-      harvestsByBlock: harvMap,
-      cashbookByBlock: cashMap,
-      fieldLogsByBlock: flogMap,
-      hotspotsByBlock: hsMap,
-      postHarvestLogsByBlock: phMap,
-      cachedAtIso: nowIso,
-      lastServerVerifiedAtIso: nowIso,
-    });
-    if (!cacheRes.ok && cacheRes.storageFull && !storageWarningShownRef.current) {
-      storageWarningShownRef.current = true;
-      showErrorNotice(
-        'Memori cadangan perangkat hampir penuh. Cadangan utama disimpan di penyimpanan browser (IndexedDB).'
-      );
-    }
-    if (truncatedNotes.length > 0) {
-      showErrorNotice(
-        `Sebagian data melebihi batas tampilan satu sesi (${truncatedNotes.join(', ')}). Gunakan filter tahun atau ekspor berkala.`
-      );
-    }
-    setLastServerVerifiedAtIso(nowIso);
-    setIsOfflineSession(false);
-  }, [showErrorNotice]);
+      if (overlaid.blocks.length > 0) {
+        const prevActive = activeBlockIdRef.current || resolvedActiveId;
+        resolvedActiveId =
+          overlaid.blocks.find((b) => b.id === prevActive)?.id || overlaid.blocks[0].id;
+      } else {
+        resolvedActiveId = '';
+      }
+
+      setUserProfile(overlaid.userProfile);
+      setCoopSettings(overlaid.coopSettings);
+      setAnnouncements(overlaid.announcements);
+      setDues(overlaid.dues);
+      setMembers(overlaid.members);
+      setBlocks(overlaid.blocks);
+      setFertilizationsByBlock(overlaid.fertilizationsByBlock);
+      setHarvestsByBlock(overlaid.harvestsByBlock);
+      setCashbookByBlock(overlaid.cashbookByBlock);
+      setFieldLogsByBlock(overlaid.fieldLogsByBlock);
+      setHotspotsByBlock(overlaid.hotspotsByBlock);
+      setPostHarvestLogsByBlock(overlaid.postHarvestLogsByBlock);
+      setActiveBlockId(resolvedActiveId);
+
+      const nowIso = new Date().toISOString();
+      const cacheRes = saveCachedCloudWorkspace({
+        uid: profile.uid,
+        userProfile: overlaid.userProfile,
+        coopSettings: overlaid.coopSettings,
+        announcements: overlaid.announcements,
+        dues: overlaid.dues,
+        members: overlaid.members,
+        blocks: overlaid.blocks,
+        activeBlockId: resolvedActiveId,
+        fertilizationsByBlock: overlaid.fertilizationsByBlock,
+        harvestsByBlock: overlaid.harvestsByBlock,
+        cashbookByBlock: overlaid.cashbookByBlock,
+        fieldLogsByBlock: overlaid.fieldLogsByBlock,
+        hotspotsByBlock: overlaid.hotspotsByBlock,
+        postHarvestLogsByBlock: overlaid.postHarvestLogsByBlock,
+        cachedAtIso: nowIso,
+        lastServerVerifiedAtIso: nowIso,
+      });
+      if (!cacheRes.ok && cacheRes.storageFull && !storageWarningShownRef.current) {
+        storageWarningShownRef.current = true;
+        showErrorNotice(
+          'Memori cadangan perangkat hampir penuh. Cadangan utama disimpan di penyimpanan browser (IndexedDB).'
+        );
+      }
+      if (truncatedNotes.length > 0) {
+        showErrorNotice(
+          `Sebagian data melebihi batas tampilan satu sesi (${truncatedNotes.join(', ')}). Gunakan filter tahun atau ekspor berkala.`
+        );
+      }
+      setLastServerVerifiedAtIso(nowIso);
+      setIsOfflineSession(false);
+    },
+    [showErrorNotice]
+  );
 
   // Lazy throttled summary loader for Researcher Dashboard (concurrency 4)
   const loadAdminResearchSummaries = useCallback(
@@ -892,98 +988,138 @@ export default function App() {
     return () => unsub();
   }, [enterDemoMode, loadAuthenticatedSession]);
 
-  // Status-gated auto-flush offline outbox when connection restores
-  const handleFlushOutbox = useCallback(async () => {
-    if (isDemoMode || !userProfile || syncInFlightRef.current) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  // Status-gated auto-flush offline outbox with bounded backoff (prevents infinite retry loops)
+  const handleFlushOutbox = useCallback(
+    async (manual = false) => {
+      const currentProfile = userProfileRef.current;
+      if (isDemoModeRef.current || !currentProfile || syncInFlightRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
-    syncInFlightRef.current = true;
-    try {
-      let verifiedProfile = userProfile;
-      try {
-        const fresh = await fetchFreshCloudUserProfileFromServer(userProfile.uid);
-        if (fresh) {
-          verifiedProfile = fresh;
-          updateCachedUserProfileStatus(fresh.uid, fresh);
-          if (
-            fresh.approvalStatus !== userProfile.approvalStatus ||
-            fresh.rejectionReason !== userProfile.rejectionReason ||
-            fresh.role !== userProfile.role
-          ) {
-            setUserProfile(fresh);
-          }
-        }
-      } catch (statusErr) {
-        if (isOfflineOrNetworkError(statusErr)) {
-          return;
-        }
+      if (syncBackoffRef.current.timerId !== null) {
+        window.clearTimeout(syncBackoffRef.current.timerId);
+        syncBackoffRef.current.timerId = null;
       }
 
-      const gate = canFlushOutboxForMember({
-        isOnline: true,
-        isDemoMode: false,
-        approvalStatus: verifiedProfile.approvalStatus,
-      });
-
-      if (!gate.allowed) {
-        if (gate.reason === 'suspended') {
-          showErrorNotice(
-            outbox.length > 0
-              ? `Akun Anda dibekukan oleh pengurus. ${outbox.length} catatan offline ditahan hingga iuran/status diaktifkan kembali.`
-              : 'Akun Anda dibekukan oleh pengurus koperasi.'
-          );
-        }
+      if (manual) {
+        syncBackoffRef.current.attempts = 0;
+        syncBackoffRef.current.pausedForPermission = false;
+      } else if (syncBackoffRef.current.pausedForPermission) {
         return;
       }
 
-      const pendingItems = outbox.filter((i) => !i.conflictReason);
-      if (pendingItems.length > 0) {
-        const res = await flushOfflineOutbox(verifiedProfile.uid);
-        setOutbox(res.remaining);
-        if (res.permissionDenied) {
-          const freshAfterDeny = await fetchFreshCloudUserProfileFromServer(verifiedProfile.uid).catch(() => null);
-          if (freshAfterDeny) {
-            setUserProfile(freshAfterDeny);
-            updateCachedUserProfileStatus(freshAfterDeny.uid, freshAfterDeny);
+      syncInFlightRef.current = true;
+      try {
+        let verifiedProfile = currentProfile;
+        try {
+          const fresh = await fetchFreshCloudUserProfileFromServer(currentProfile.uid);
+          if (fresh) {
+            verifiedProfile = fresh;
+            updateCachedUserProfileStatus(fresh.uid, fresh);
+            if (
+              fresh.approvalStatus !== currentProfile.approvalStatus ||
+              fresh.rejectionReason !== currentProfile.rejectionReason ||
+              fresh.role !== currentProfile.role
+            ) {
+              setUserProfile(fresh);
+            }
           }
-          showErrorNotice(
-            'Sinkronisasi dihentikan oleh aturan keamanan cloud. Periksa status keanggotaan Anda.'
-          );
+        } catch (statusErr) {
+          if (isOfflineOrNetworkError(statusErr)) {
+            const delay = getNextRetryDelayMs(syncBackoffRef.current.attempts);
+            if (delay !== null) {
+              syncBackoffRef.current.attempts += 1;
+              syncBackoffRef.current.timerId = window.setTimeout(() => {
+                syncBackoffRef.current.timerId = null;
+                void handleFlushOutbox(false);
+              }, delay);
+            }
+            return;
+          }
+        }
+
+        const gate = canFlushOutboxForMember({
+          isOnline: true,
+          isDemoMode: false,
+          approvalStatus: verifiedProfile.approvalStatus,
+        });
+
+        const currentOutbox = outboxRef.current;
+        if (!gate.allowed) {
+          if (gate.reason === 'suspended') {
+            syncBackoffRef.current.pausedForPermission = true;
+            showErrorNotice(
+              currentOutbox.length > 0
+                ? `Akun Anda dibekukan oleh pengurus. ${currentOutbox.length} catatan offline ditahan hingga iuran/status diaktifkan kembali.`
+                : 'Akun Anda dibekukan oleh pengurus koperasi.'
+            );
+          }
           return;
         }
-        if (res.conflicts.length > 0) {
-          await hydrateCloudWorkspace(verifiedProfile);
-          showErrorNotice(
-            `${res.conflicts.length} perubahan offline berbenturan dengan data server yang lebih baru. Tinjau atau buang item konflik di atas.`
-          );
-          return;
+
+        const pendingItems = currentOutbox.filter((i) => !i.conflictReason);
+        if (pendingItems.length > 0) {
+          const res = await flushOfflineOutbox(verifiedProfile.uid);
+          setOutbox(res.remaining);
+
+          if (res.permissionDenied) {
+            syncBackoffRef.current.pausedForPermission = true;
+            const freshAfterDeny = await fetchFreshCloudUserProfileFromServer(verifiedProfile.uid).catch(
+              () => null
+            );
+            if (freshAfterDeny) {
+              setUserProfile(freshAfterDeny);
+              updateCachedUserProfileStatus(freshAfterDeny.uid, freshAfterDeny);
+            }
+            showErrorNotice(
+              'Sinkronisasi dihentikan oleh aturan keamanan cloud. Periksa status keanggotaan atau izin akses blok.'
+            );
+            return;
+          }
+
+          if (res.conflicts.length > 0) {
+            await hydrateCloudWorkspace(verifiedProfile, res.remaining);
+            showErrorNotice(
+              `${res.conflicts.length} perubahan offline berbenturan dengan data server yang lebih baru. Tinjau atau buang item konflik di atas.`
+            );
+          } else if (res.flushed > 0) {
+            await hydrateCloudWorkspace(verifiedProfile, res.remaining);
+            showNotice(`${res.flushed} catatan offline berhasil disinkronkan ke cloud.`);
+          }
+
+          const stillPending = res.remaining.filter((i) => !i.conflictReason);
+          if (stillPending.length === 0) {
+            syncBackoffRef.current.attempts = 0;
+            syncBackoffRef.current.pausedForPermission = false;
+          } else {
+            const delay = getNextRetryDelayMs(syncBackoffRef.current.attempts);
+            if (delay !== null) {
+              syncBackoffRef.current.attempts += 1;
+              syncBackoffRef.current.timerId = window.setTimeout(() => {
+                syncBackoffRef.current.timerId = null;
+                void handleFlushOutbox(false);
+              }, delay);
+            } else if (manual || res.flushed === 0) {
+              showErrorNotice(
+                `${stillPending.length} catatan antrean belum tersinkronisasi karena jaringan tidak stabil. Ketuk Sinkronkan Sekarang saat sinyal membaik.`
+              );
+            }
+          }
+        } else if (isOfflineSessionRef.current) {
+          await hydrateCloudWorkspace(verifiedProfile, currentOutbox);
+          syncBackoffRef.current.attempts = 0;
+          syncBackoffRef.current.pausedForPermission = false;
+          showNotice('Koneksi kembali aktif — data koperasi & kebun diperbarui dari cloud.');
         }
-        if (res.flushed > 0) {
-          await hydrateCloudWorkspace(verifiedProfile);
-          showNotice(`${res.flushed} catatan offline berhasil disinkronkan ke cloud.`);
-        } else if (res.remaining.some((i) => !i.conflictReason)) {
-          showErrorNotice(`${res.remaining.filter((i) => !i.conflictReason).length} catatan antrean belum tersinkronisasi; coba lagi beberapa saat.`);
+      } catch (err) {
+        if (!isOfflineOrNetworkError(err)) {
+          showErrorNotice(formatUiError(err, 'Gagal menyinkronkan antrean offline.'));
         }
-      } else if (isOfflineSession) {
-        await hydrateCloudWorkspace(verifiedProfile);
-        showNotice('Koneksi kembali aktif — data koperasi & kebun diperbarui dari cloud.');
+      } finally {
+        syncInFlightRef.current = false;
       }
-    } catch (err) {
-      if (!isOfflineOrNetworkError(err)) {
-        showErrorNotice(formatUiError(err, 'Gagal menyinkronkan antrean offline.'));
-      }
-    } finally {
-      syncInFlightRef.current = false;
-    }
-  }, [
-    hydrateCloudWorkspace,
-    isDemoMode,
-    isOfflineSession,
-    outbox,
-    showErrorNotice,
-    showNotice,
-    userProfile,
-  ]);
+    },
+    [hydrateCloudWorkspace, showErrorNotice, showNotice]
+  );
 
   const pendingOutboxCount = useMemo(
     () => outbox.filter((i) => !i.conflictReason).length,
@@ -991,10 +1127,37 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (isOnline && !isDemoMode && userProfile && (pendingOutboxCount > 0 || isOfflineSession)) {
-      void handleFlushOutbox();
+    const cameBackOnline = !wasOnlineRef.current && isOnline;
+    wasOnlineRef.current = isOnline;
+
+    if (!isOnline) {
+      if (syncBackoffRef.current.timerId !== null) {
+        window.clearTimeout(syncBackoffRef.current.timerId);
+        syncBackoffRef.current.timerId = null;
+      }
+      return;
+    }
+
+    if (cameBackOnline) {
+      syncBackoffRef.current.attempts = 0;
+      syncBackoffRef.current.pausedForPermission = false;
+    }
+
+    if (!isDemoMode && userProfile?.uid && (pendingOutboxCount > 0 || isOfflineSession)) {
+      if (cameBackOnline || (syncBackoffRef.current.attempts === 0 && !syncBackoffRef.current.pausedForPermission)) {
+        void handleFlushOutbox(false);
+      }
     }
   }, [isOnline, isDemoMode, pendingOutboxCount, isOfflineSession, userProfile?.uid, handleFlushOutbox]);
+
+  useEffect(() => {
+    return () => {
+      if (syncBackoffRef.current.timerId !== null) {
+        window.clearTimeout(syncBackoffRef.current.timerId);
+        syncBackoffRef.current.timerId = null;
+      }
+    };
+  }, []);
 
   // Auth handlers
   const mapFirebaseAuthError = (err: unknown): string => {
@@ -1087,6 +1250,7 @@ export default function App() {
         setCashbookByBlock((prev) => ({ ...prev, [block.id]: prev[block.id] || [] }));
         setFieldLogsByBlock((prev) => ({ ...prev, [block.id]: prev[block.id] || [] }));
         setHotspotsByBlock((prev) => ({ ...prev, [block.id]: prev[block.id] || [] }));
+        setPostHarvestLogsByBlock((prev) => ({ ...prev, [block.id]: prev[block.id] || [] }));
       }
       setBlockModalMode(null);
       showNotice(isNew ? `Blok ${block.blockName} berhasil didaftarkan.` : `Profil ${block.blockName} diperbarui.`);
@@ -1108,8 +1272,16 @@ export default function App() {
     }
   };
 
+  const isMandorForBlock = useCallback((blockId: string): boolean => {
+    const profile = userProfileRef.current;
+    if (!profile || profile.role === 'researcher_admin') return false;
+    const blk = blocksRef.current.find((b) => b.id === blockId);
+    return Boolean(blk && blk.ownerUid !== profile.uid);
+  }, []);
+
   const handleSaveFertilization = async (log: FertilizationLog, isNew: boolean) => {
     try {
+      const mandorOnly = isMandorForBlock(log.blockId);
       if (!isDemoMode) {
         await saveCloudSubDoc(log.blockId, 'fertilization_logs', log.id, { ...log }, `Pemupukan ${log.fertilizerType}`, isNew, userProfile?.uid);
         setOutbox(readOfflineOutbox(userProfile?.uid));
@@ -1119,22 +1291,24 @@ export default function App() {
         const next = isNew ? [log, ...list] : list.map((x) => (x.id === log.id ? log : x));
         return { ...prev, [log.blockId]: next };
       });
-      const linkedCashId = `cash_fert_${log.id}`;
-      const existingLinked = (cashbookByBlock[log.blockId] || []).find((c) => c.id === linkedCashId);
-      if (log.totalCostIdr > 0) {
-        const expenseEntry: CashbookEntry = {
-          id: linkedCashId,
-          ownerUid: log.ownerUid,
-          blockId: log.blockId,
-          date: log.date,
-          type: 'expense',
-          category: 'Pemupukan & Amelioran',
-          description: `${log.fertilizerType} ${log.totalKg} kg (${log.sacks50kg ?? (log.totalKg / 50).toFixed(1)} sak)`,
-          amountIdr: log.totalCostIdr,
-        };
-        await handleSaveCashbook(expenseEntry, !existingLinked);
-      } else if (existingLinked) {
-        await handleDeleteCashbookById(log.blockId, linkedCashId);
+      if (!mandorOnly) {
+        const linkedCashId = `cash_fert_${log.id}`;
+        const existingLinked = (cashbookByBlock[log.blockId] || []).find((c) => c.id === linkedCashId);
+        if (log.totalCostIdr > 0) {
+          const expenseEntry: CashbookEntry = {
+            id: linkedCashId,
+            ownerUid: log.ownerUid,
+            blockId: log.blockId,
+            date: log.date,
+            type: 'expense',
+            category: 'Pemupukan & Amelioran',
+            description: `${log.fertilizerType} ${log.totalKg} kg (${log.sacks50kg ?? (log.totalKg / 50).toFixed(1)} sak)`,
+            amountIdr: log.totalCostIdr,
+          };
+          await handleSaveCashbook(expenseEntry, !existingLinked);
+        } else if (existingLinked) {
+          await handleDeleteCashbookById(log.blockId, linkedCashId);
+        }
       }
       showNotice(`Pemupukan ${log.fertilizerType} (${log.totalKg} kg) ${isNew ? 'tercatat' : 'diperbarui'}.`);
     } catch (err) {
@@ -1158,8 +1332,10 @@ export default function App() {
   const handleDeleteFertilization = async (logId: string) => {
     if (!activeBlock) return;
     try {
+      const mandorOnly = isMandorForBlock(activeBlock.id);
       const linkedCashId = `cash_fert_${logId}`;
-      const hasLinkedCash = (cashbookByBlock[activeBlock.id] || []).some((c) => c.id === linkedCashId);
+      const hasLinkedCash =
+        !mandorOnly && (cashbookByBlock[activeBlock.id] || []).some((c) => c.id === linkedCashId);
       if (!isDemoMode) {
         await deleteCloudSubDoc(activeBlock.id, 'fertilization_logs', logId, 'Hapus catatan pupuk', userProfile?.uid);
         if (hasLinkedCash) {
@@ -1217,15 +1393,16 @@ export default function App() {
     isNew: boolean
   ) => {
     try {
+      const safeLinkedCashbook = isMandorForBlock(harvest.blockId) ? null : linkedCashbook;
       if (!isDemoMode) {
         await saveCloudSubDoc(harvest.blockId, 'harvest_logs', harvest.id, { ...harvest }, `Panen ${harvest.cherryKg} kg`, isNew, userProfile?.uid);
-        if (linkedCashbook) {
-          const exists = (cashbookByBlock[harvest.blockId] || []).some((c) => c.id === linkedCashbook.id);
+        if (safeLinkedCashbook) {
+          const exists = (cashbookByBlock[harvest.blockId] || []).some((c) => c.id === safeLinkedCashbook.id);
           await saveCloudSubDoc(
             harvest.blockId,
             'cashbook_entries',
-            linkedCashbook.id,
-            { ...linkedCashbook },
+            safeLinkedCashbook.id,
+            { ...safeLinkedCashbook },
             `Pendapatan panen ${harvest.greenBeanKg} kg GB`,
             !exists,
             userProfile?.uid
@@ -1238,11 +1415,11 @@ export default function App() {
         const next = isNew ? [harvest, ...list] : list.map((x) => (x.id === harvest.id ? harvest : x));
         return { ...prev, [harvest.blockId]: next };
       });
-      if (linkedCashbook) {
+      if (safeLinkedCashbook) {
         setCashbookByBlock((prev) => {
           const list = prev[harvest.blockId] || [];
-          const exists = list.some((c) => c.id === linkedCashbook.id);
-          const next = exists ? list.map((c) => (c.id === linkedCashbook.id ? linkedCashbook : c)) : [linkedCashbook, ...list];
+          const exists = list.some((c) => c.id === safeLinkedCashbook.id);
+          const next = exists ? list.map((c) => (c.id === safeLinkedCashbook.id ? safeLinkedCashbook : c)) : [safeLinkedCashbook, ...list];
           return { ...prev, [harvest.blockId]: next };
         });
       }
@@ -1257,7 +1434,10 @@ export default function App() {
   const handleDeleteHarvest = async (harvestId: string) => {
     if (!activeBlock) return;
     try {
-      const linked = (cashbookByBlock[activeBlock.id] || []).find((c) => c.linkedHarvestId === harvestId);
+      const mandorOnly = isMandorForBlock(activeBlock.id);
+      const linked = !mandorOnly
+        ? (cashbookByBlock[activeBlock.id] || []).find((c) => c.linkedHarvestId === harvestId)
+        : undefined;
       if (!isDemoMode) {
         await deleteCloudSubDoc(activeBlock.id, 'harvest_logs', harvestId, 'Hapus catatan panen', userProfile?.uid);
         if (linked) {
@@ -2319,7 +2499,7 @@ export default function App() {
                   {!isDemoMode && outbox.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => void handleFlushOutbox()}
+                      onClick={() => void handleFlushOutbox(true)}
                       className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 flex items-center justify-between"
                     >
                       <span className="flex items-center gap-1.5">
@@ -2437,7 +2617,7 @@ export default function App() {
             {isOnline && !isDemoMode && (outbox.length > 0 || isOfflineSession) && (
               <button
                 type="button"
-                onClick={() => void handleFlushOutbox()}
+                onClick={() => void handleFlushOutbox(true)}
                 className="px-3 py-1 rounded-lg bg-[#1B4332] text-white font-semibold"
               >
                 Sinkronkan Sekarang
@@ -2597,6 +2777,7 @@ export default function App() {
             onUpdateBlock={(updated) => handleSaveBlock(updated, false)}
             onOpenPocketGuide={() => setPocketGuideOpen(true)}
             isMandorView={isMandorOnActiveBlock}
+            isOnline={isOnline}
             themeStyle={themeStyle}
           />
         )}
@@ -2657,6 +2838,7 @@ export default function App() {
             onDeleteCashbook={handleDeleteCashbook}
             onSavePostHarvest={handleSavePostHarvest}
             onDeletePostHarvest={handleDeletePostHarvest}
+            isOnline={isOnline}
             themeStyle={themeStyle}
           />
         )}

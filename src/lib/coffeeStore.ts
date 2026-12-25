@@ -54,8 +54,35 @@ import {
   sanitizeFirestorePayload,
   sanitizeFirestoreValue,
 } from './firestoreSanitize';
+import {
+  compactOutboxQueue,
+  extractParentBlockIdFromPath,
+  getOutboxDocKey,
+} from './offlineOutboxEngine';
 
 export { sanitizeFirestorePayload, sanitizeFirestoreValue };
+
+const SERVER_READ_TIMEOUT_MS = 8000;
+const WRITE_TIMEOUT_MS = 10000;
+const FLUSH_WRITE_TIMEOUT_MS = 12000;
+
+function withNetworkTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`offline timeout: ${label} melebihi ${Math.round(timeoutMs / 1000)} detik.`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 const LEGACY_OUTBOX_STORAGE_KEY = 'bpk_offline_outbox_v1';
 
@@ -148,7 +175,7 @@ export function enqueueOfflineItem(
     throw new Error('Tidak dapat menyimpan antrean offline tanpa identitas akun aktif.');
   }
   const cur = readOfflineOutbox(effectiveUid);
-  const next: OfflineOutboxItem[] = [
+  const appended: OfflineOutboxItem[] = [
     ...cur,
     {
       ...item,
@@ -158,6 +185,7 @@ export function enqueueOfflineItem(
       createdAtIso: new Date().toISOString(),
     },
   ];
+  const next = compactOutboxQueue(appended);
   const res = writeOfflineOutbox(next, effectiveUid);
   if (!res.ok) {
     throw new Error(
@@ -187,12 +215,23 @@ export async function flushOfflineOutbox(uid: string): Promise<{
   conflicts: OfflineOutboxItem[];
   permissionDenied: boolean;
 }> {
-  const items = readOfflineOutbox(uid);
+  const rawItems = readOfflineOutbox(uid);
+  const items = compactOutboxQueue(rawItems);
+  if (items.length !== rawItems.length) {
+    writeOfflineOutbox(items, uid);
+  }
   if (items.length === 0 || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-    return { flushed: 0, remaining: items, conflicts: items.filter((x) => Boolean(x.conflictReason)), permissionDenied: false };
+    return {
+      flushed: 0,
+      remaining: items,
+      conflicts: items.filter((x) => Boolean(x.conflictReason)),
+      permissionDenied: false,
+    };
   }
   const remaining: OfflineOutboxItem[] = [];
   const conflicts: OfflineOutboxItem[] = [];
+  const failedDocKeys = new Set<string>();
+  const failedNewBlockIds = new Set<string>();
   let flushed = 0;
   let permissionDenied = false;
 
@@ -207,6 +246,14 @@ export async function flushOfflineOutbox(uid: string): Promise<{
       remaining.push(item);
       continue;
     }
+
+    const docKey = getOutboxDocKey(item.collectionPath, item.docId);
+    const parentBlockId = extractParentBlockIdFromPath(item.collectionPath);
+    if (failedDocKeys.has(docKey) || (parentBlockId && failedNewBlockIds.has(parentBlockId))) {
+      remaining.push(item);
+      continue;
+    }
+
     try {
       const ref = doc(db, item.collectionPath, item.docId);
       const isUserProfileDoc = item.collectionPath === 'users';
@@ -223,12 +270,16 @@ export async function flushOfflineOutbox(uid: string): Promise<{
         isCoopSettingsDoc;
 
       if (item.action === 'delete') {
-        await deleteDoc(ref);
+        await withNetworkTimeout(deleteDoc(ref), FLUSH_WRITE_TIMEOUT_MS, item.label || 'hapus data');
       } else if (item.action === 'update') {
         // Optimistic conflict detection when the document tracks updatedAt
         if (needsUpdatedAt && item.baseUpdatedAtIso) {
           try {
-            const serverSnap = await getDocFromServer(ref);
+            const serverSnap = await withNetworkTimeout(
+              getDocFromServer(ref),
+              SERVER_READ_TIMEOUT_MS,
+              `cek versi ${item.label || item.docId}`
+            );
             if (serverSnap.exists()) {
               const serverUpdatedAt = serverSnap.data()?.updatedAt;
               if (isServerTimestampNewer(serverUpdatedAt, item.baseUpdatedAtIso)) {
@@ -239,34 +290,48 @@ export async function flushOfflineOutbox(uid: string): Promise<{
                 };
                 conflicts.push(flagged);
                 remaining.push(flagged);
+                failedDocKeys.add(docKey);
                 continue;
               }
             }
           } catch (checkErr) {
             if (isOfflineOrNetworkError(checkErr)) {
+              failedDocKeys.add(docKey);
               remaining.push(item);
               continue;
             }
           }
         }
         const cleaned = resolveOutboxPayload(item.payload, 'update', deleteField());
-        await updateDoc(ref, {
-          ...cleaned,
-          ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
-        });
+        await withNetworkTimeout(
+          updateDoc(ref, {
+            ...cleaned,
+            ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
+          }),
+          FLUSH_WRITE_TIMEOUT_MS,
+          item.label || 'perbarui data'
+        );
       } else {
         const cleaned = resolveOutboxPayload(item.payload, 'set', deleteField());
-        await setDoc(ref, {
-          ...cleaned,
-          ...(isDueDoc || isCoopSettingsDoc ? {} : { createdAt: serverTimestamp() }),
-          ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
-        });
+        await withNetworkTimeout(
+          setDoc(ref, {
+            ...cleaned,
+            ...(isDueDoc || isCoopSettingsDoc ? {} : { createdAt: serverTimestamp() }),
+            ...(needsUpdatedAt ? { updatedAt: serverTimestamp() } : {}),
+          }),
+          FLUSH_WRITE_TIMEOUT_MS,
+          item.label || 'simpan data'
+        );
       }
       flushed += 1;
     } catch (err) {
       const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
       if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
         permissionDenied = true;
+      }
+      failedDocKeys.add(docKey);
+      if (item.collectionPath === 'blocks' && item.action === 'set') {
+        failedNewBlockIds.add(item.docId);
       }
       remaining.push(item);
     }
@@ -326,7 +391,11 @@ async function fetchAllPaginated<T>(
 }
 
 export async function fetchFreshCloudUserProfileFromServer(uid: string): Promise<UserProfile | null> {
-  const snap = await getDocFromServer(doc(db, 'users', uid));
+  const snap = await withNetworkTimeout(
+    getDocFromServer(doc(db, 'users', uid)),
+    SERVER_READ_TIMEOUT_MS,
+    'verifikasi status akun'
+  );
   if (!snap.exists()) return null;
   return snap.data() as UserProfile;
 }
@@ -348,7 +417,11 @@ export async function ensureCloudUserProfile(
     try {
       const adminRef = doc(db, 'admins', firebaseUser.uid);
       const adminSnap = preferServer
-        ? await getDocFromServer(adminRef).catch(() => getDoc(adminRef))
+        ? await withNetworkTimeout(
+            getDocFromServer(adminRef),
+            SERVER_READ_TIMEOUT_MS,
+            'cek hak admin'
+          ).catch(() => getDoc(adminRef))
         : await getDoc(adminRef);
       isInAdminsCollection = adminSnap.exists();
     } catch {
@@ -365,7 +438,11 @@ export async function ensureCloudUserProfile(
 
   try {
     const snap = preferServer
-      ? await getDocFromServer(userRef).catch(() => getDoc(userRef))
+      ? await withNetworkTimeout(
+          getDocFromServer(userRef),
+          SERVER_READ_TIMEOUT_MS,
+          'muat profil pengguna'
+        ).catch(() => getDoc(userRef))
       : await getDoc(userRef);
     if (snap.exists()) {
       const existing = snap.data() as UserProfile;
@@ -431,10 +508,14 @@ export async function updateOwnUserProfile(
     return;
   }
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      ...cleanPatch,
-      updatedAt: serverTimestamp(),
-    });
+    await withNetworkTimeout(
+      updateDoc(doc(db, 'users', uid), {
+        ...cleanPatch,
+        updatedAt: serverTimestamp(),
+      }),
+      WRITE_TIMEOUT_MS,
+      'perbarui profil'
+    );
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
       enqueueOfflineItem(
@@ -482,10 +563,14 @@ export async function adminUpdateMemberStatus(
     return;
   }
   try {
-    await updateDoc(doc(db, 'users', targetUid), {
-      ...payload,
-      updatedAt: serverTimestamp(),
-    });
+    await withNetworkTimeout(
+      updateDoc(doc(db, 'users', targetUid), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      }),
+      WRITE_TIMEOUT_MS,
+      'perbarui status anggota'
+    );
   } catch (error) {
     if (isOfflineOrNetworkError(error) && actorUid) {
       enqueueOfflineItem(
@@ -794,16 +879,24 @@ export async function saveCloudBlock(
       deleteFieldValue: deleteField(),
     });
     if (isNew) {
-      await setDoc(ref, {
-        ...directPayload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        setDoc(ref, {
+          ...directPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        WRITE_TIMEOUT_MS,
+        `simpan blok ${block.blockName}`
+      );
     } else {
-      await updateDoc(ref, {
-        ...directPayload,
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        updateDoc(ref, {
+          ...directPayload,
+          updatedAt: serverTimestamp(),
+        }),
+        WRITE_TIMEOUT_MS,
+        `perbarui blok ${block.blockName}`
+      );
     }
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
@@ -864,21 +957,29 @@ export async function saveCloudSubDoc(
   try {
     const ref = doc(db, path, docId);
     if (isNew) {
-      await setDoc(ref, {
-        ...cleanPayload,
-        createdAt: serverTimestamp(),
-        ...(subcollection === 'hotspot_trees' || subcollection === 'post_harvest_logs'
-          ? { updatedAt: serverTimestamp() }
-          : {}),
-      });
+      await withNetworkTimeout(
+        setDoc(ref, {
+          ...cleanPayload,
+          createdAt: serverTimestamp(),
+          ...(subcollection === 'hotspot_trees' || subcollection === 'post_harvest_logs'
+            ? { updatedAt: serverTimestamp() }
+            : {}),
+        }),
+        WRITE_TIMEOUT_MS,
+        label
+      );
     } else {
       const { ownerUid: _o, blockId: _b, rowIndex: _r, treeIndex: _t, ...updatable } = cleanPayload;
-      await updateDoc(ref, {
-        ...updatable,
-        ...(subcollection === 'hotspot_trees' || subcollection === 'post_harvest_logs'
-          ? { updatedAt: serverTimestamp() }
-          : {}),
-      });
+      await withNetworkTimeout(
+        updateDoc(ref, {
+          ...updatable,
+          ...(subcollection === 'hotspot_trees' || subcollection === 'post_harvest_logs'
+            ? { updatedAt: serverTimestamp() }
+            : {}),
+        }),
+        WRITE_TIMEOUT_MS,
+        label
+      );
     }
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
@@ -926,7 +1027,7 @@ export async function deleteCloudSubDoc(
     return;
   }
   try {
-    await deleteDoc(doc(db, path, docId));
+    await withNetworkTimeout(deleteDoc(doc(db, path, docId)), WRITE_TIMEOUT_MS, label);
   } catch (error) {
     if (isOfflineOrNetworkError(error) && actorUid) {
       enqueueOfflineItem(
@@ -972,10 +1073,14 @@ export async function saveCloudDue(due: CoopDueRecord, adminUid: string): Promis
     return;
   }
   try {
-    await setDoc(doc(db, 'coop_dues', due.id), {
-      ...payload,
-      updatedAt: serverTimestamp(),
-    });
+    await withNetworkTimeout(
+      setDoc(doc(db, 'coop_dues', due.id), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      }),
+      WRITE_TIMEOUT_MS,
+      `simpan iuran ${payload.month}/${payload.year}`
+    );
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
       enqueueOfflineItem(
@@ -1035,17 +1140,25 @@ export async function saveCloudAnnouncement(
   try {
     const ref = doc(db, 'coop_announcements', ann.id);
     if (isNew) {
-      await setDoc(ref, {
-        ...clean,
-        authorUid: ann.authorUid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        setDoc(ref, {
+          ...clean,
+          authorUid: ann.authorUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        WRITE_TIMEOUT_MS,
+        'terbitkan pengumuman'
+      );
     } else {
-      await updateDoc(ref, {
-        ...clean,
-        updatedAt: serverTimestamp(),
-      });
+      await withNetworkTimeout(
+        updateDoc(ref, {
+          ...clean,
+          updatedAt: serverTimestamp(),
+        }),
+        WRITE_TIMEOUT_MS,
+        'perbarui pengumuman'
+      );
     }
   } catch (error) {
     if (isOfflineOrNetworkError(error) && queueUid) {
@@ -1082,7 +1195,11 @@ export async function deleteCloudAnnouncement(id: string, actorUid?: string): Pr
     return;
   }
   try {
-    await deleteDoc(doc(db, 'coop_announcements', id));
+    await withNetworkTimeout(
+      deleteDoc(doc(db, 'coop_announcements', id)),
+      WRITE_TIMEOUT_MS,
+      'hapus pengumuman'
+    );
   } catch (error) {
     if (isOfflineOrNetworkError(error) && actorUid) {
       enqueueOfflineItem(
@@ -1124,10 +1241,14 @@ export async function saveCloudCoopSettings(settings: CoopSettings, actorUid: st
     return;
   }
   try {
-    await setDoc(doc(db, 'coop_settings', 'default'), {
-      ...payload,
-      updatedAt: serverTimestamp(),
-    });
+    await withNetworkTimeout(
+      setDoc(doc(db, 'coop_settings', 'default'), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      }),
+      WRITE_TIMEOUT_MS,
+      'pengaturan koperasi'
+    );
   } catch (error) {
     if (isOfflineOrNetworkError(error)) {
       enqueueOfflineItem(

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -73,6 +73,7 @@ interface BerandaViewProps {
   onUpdateBlock: (updated: CoffeeBlock) => Promise<void>;
   onOpenPocketGuide?: () => void;
   isMandorView?: boolean;
+  isOnline?: boolean;
   themeStyle?: ThemeStyleId;
 }
 
@@ -94,6 +95,7 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
   onUpdateBlock,
   onOpenPocketGuide,
   isMandorView = false,
+  isOnline = true,
   themeStyle = 'emerald',
 }) => {
   const readAnnStorageKey = `bpk_read_announcements_v1_${userUid || 'anon'}`;
@@ -280,11 +282,22 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
     []
   );
 
+  const wasOnlineRef = useRef(isOnline);
+
   useEffect(() => {
     const controller = new AbortController();
     void fetchWeather(block.latitude, block.longitude, block.bmkgAdm4Code, false, controller.signal);
     return () => controller.abort();
   }, [block.latitude, block.longitude, block.bmkgAdm4Code, fetchWeather]);
+
+  useEffect(() => {
+    const cameBackOnline = !wasOnlineRef.current && isOnline;
+    wasOnlineRef.current = isOnline;
+    if (!cameBackOnline) return;
+    const controller = new AbortController();
+    void fetchWeather(block.latitude, block.longitude, block.bmkgAdm4Code, true, controller.signal);
+    return () => controller.abort();
+  }, [isOnline, block.latitude, block.longitude, block.bmkgAdm4Code, fetchWeather]);
 
   const handleApplyBlockCoordinates = async (
     lat: number,

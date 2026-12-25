@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, FileDown, FileSpreadsheet, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import dryingParchmentImg from '../assets/images/coffee_parchment_drying_1797351342478.jpg';
 import roasteryHarvestImg from '../assets/images/roastery_harvest_clean_1797871375673.jpg';
@@ -56,6 +56,7 @@ interface PanenKasViewProps {
   onDeleteCashbook: (entryId: string) => Promise<void>;
   onSavePostHarvest?: (log: PostHarvestLog, isNew: boolean) => Promise<void>;
   onDeletePostHarvest?: (id: string) => Promise<void>;
+  isOnline?: boolean;
   themeStyle?: ThemeStyleId;
 }
 
@@ -86,6 +87,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   onDeleteCashbook,
   onSavePostHarvest,
   onDeletePostHarvest,
+  isOnline = true,
   themeStyle = 'emerald',
 }) => {
   const currentYear = new Date().getFullYear();
@@ -117,6 +119,8 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
   const [isHppChartOpen, setIsHppChartOpen] = useState(false);
   const [weather, setWeather] = useState<WeatherSummary | null>(null);
 
+  const wasOnlineRef = useRef(isOnline);
+
   useEffect(() => {
     const controller = new AbortController();
     fetchWeatherHybridSafe({
@@ -131,6 +135,25 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       });
     return () => controller.abort();
   }, [block.latitude, block.longitude, block.bmkgAdm4Code]);
+
+  useEffect(() => {
+    const cameBackOnline = !wasOnlineRef.current && isOnline;
+    wasOnlineRef.current = isOnline;
+    if (!cameBackOnline) return;
+    const controller = new AbortController();
+    fetchWeatherHybridSafe({
+      lat: block.latitude,
+      lng: block.longitude,
+      adm4Code: block.bmkgAdm4Code,
+      forceRefresh: true,
+      signal: controller.signal,
+    })
+      .then((res) => setWeather(res))
+      .catch(() => {
+        // Keep previously cached weather on transient failure
+      });
+    return () => controller.abort();
+  }, [isOnline, block.latitude, block.longitude, block.bmkgAdm4Code]);
 
   // Multi-year filtering & pagination for Riwayat Panen & Buku Kas
   const [harvestYearFilter, setHarvestYearFilter] = useState<string>('all');

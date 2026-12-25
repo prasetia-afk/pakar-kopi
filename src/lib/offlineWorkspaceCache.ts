@@ -273,6 +273,7 @@ export function isOfflineOrNetworkError(error: unknown): boolean {
     lower.includes('offline') ||
     lower.includes('unavailable') ||
     lower.includes('network') ||
+    lower.includes('timeout') ||
     lower.includes('failed to fetch') ||
     lower.includes('could not reach cloud firestore') ||
     lower.includes('client is offline')

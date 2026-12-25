@@ -38,8 +38,26 @@ import { prepareSymptomImageForUpload } from '../utils/imageUpload';
 import { sanitizeDecimalDraft, parseFlexibleDecimal } from '../utils/numberInput';
 import { safeFetchJson } from '../utils/safeFetchJson';
 import { buildFieldLogXlsxSheet, downloadXlsxWorkbook, sanitizeFilenamePart } from '../utils/xlsxExport';
+import {
+  AtlasAiScreeningCard,
+  AtlasChecklistTile,
+  AtlasEvidenceMeter,
+  AtlasHaraCardDeck,
+  AtlasOptCardDeck,
+  AtlasSpecimenHero,
+} from '../components/AtlasDoctorDeck';
+import {
+  RoasteryChecklistRow,
+  RoasteryEvidenceDial,
+  RoasteryHaraSwatchStrip,
+  RoasteryOptSpineStage,
+  RoasteryPhotoNoteCard,
+  RoasteryRoastCurveRuler,
+  toRomanIndex,
+} from '../components/RoasteryDoctorJournal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SelectWithManual } from '../components/SelectWithManual';
+import type { ThemeStyleId } from '../domain/themeEngine';
 import type {
   CoffeeBlock,
   DetailMode,
@@ -61,6 +79,7 @@ interface DokterKopiViewProps {
   onDeleteHotspot?: (treeId: string) => Promise<void>;
   onUpdateBlock: (updated: CoffeeBlock) => Promise<void>;
   onOpenNewBlockModal: () => void;
+  themeStyle?: ThemeStyleId;
 }
 
 type SubView = 'hara' | 'opt' | 'hotspot';
@@ -96,7 +115,10 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   onDeleteHotspot,
   onUpdateBlock,
   onOpenNewBlockModal,
+  themeStyle = 'emerald',
 }) => {
+  const isAtlas = themeStyle === 'atlas';
+  const isRoastery = themeStyle === 'roastery';
   const [subView, setSubView] = useState<SubView>('opt');
 
   const [selectedDefId, setSelectedDefId] = useState(COFFEE_DEFICIENCIES[0].id);
@@ -717,7 +739,563 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
       {/* Vertical-only Switchable Modules (Horizontal swipe between features disabled) */}
       <div className="space-y-4">
         {/* PANEL 1: HAMA & PENYAKIT (OPT) */}
-        {subView === 'opt' && (
+        {subView === 'opt' && isAtlas && (
+          <div className="space-y-4">
+            <AtlasOptCardDeck
+              opts={filteredOpts}
+              activeOpt={activeOpt}
+              optFilter={optFilter}
+              onFilterChange={(f) => {
+                setOptFilter(f);
+                const nextList = f === 'all' ? COFFEE_OPTS : COFFEE_OPTS.filter((o) => o.category === f);
+                if (nextList.length > 0 && !nextList.some((o) => o.id === selectedOptId)) {
+                  setSelectedOptId(nextList[0].id);
+                  setOptCheckedIds([]);
+                }
+              }}
+              onSelectOpt={(id) => {
+                setSelectedOptId(id);
+                setOptCheckedIds([]);
+              }}
+            />
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+              {/* Left bento column: Hero specimen photo + AI screening */}
+              <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-16">
+                <AtlasSpecimenHero
+                  imageUrl={activeOpt.imageUrl}
+                  imageCaption={activeOpt.imageCaption}
+                  kicker={`${activeOpt.category === 'hama' ? 'Hama' : 'Penyakit'} · ${activeOpt.zoneLabel} · Risiko ${activeOpt.severityPotential}`}
+                  title={activeOpt.name}
+                  subtitle={activeOpt.latinName}
+                  onExpand={() =>
+                    setLightboxImage({
+                      url: activeOpt.imageUrl,
+                      title: `${activeOpt.name} (${activeOpt.latinName})`,
+                      caption: activeOpt.imageCaption,
+                    })
+                  }
+                />
+
+                <div className="rounded-lg border border-slate-300/80 dark:border-[#1E3440] bg-white dark:bg-[#0F1E26] p-3.5 space-y-2">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {activeOpt.summary}
+                  </p>
+                  <div className="border-t border-slate-200 dark:border-[#1E3440] pt-2.5 space-y-1">
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                      Ciri Gejala Lapangan
+                    </h3>
+                    <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                      {activeOpt.symptoms.map((s) => (
+                        <li key={s}>{s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <AtlasAiScreeningCard
+                  aiLoading={aiLoading}
+                  aiPreviewUrl={aiPreviewUrl}
+                  aiError={aiError}
+                  aiResult={aiResult}
+                  onUpload={(e) => void handlePhotoUpload(e)}
+                  onClear={handleClearPhotoScreening}
+                  canJump={Boolean(
+                    aiResult &&
+                      (COFFEE_OPTS.some((o) => o.id === aiResult.targetId) ||
+                        COFFEE_DEFICIENCIES.some((d) => d.id === aiResult.targetId))
+                  )}
+                  onJumpToTarget={(targetId) => {
+                    if (COFFEE_OPTS.some((o) => o.id === targetId)) {
+                      setOptFilter('all');
+                      setSelectedOptId(targetId);
+                      setOptCheckedIds([]);
+                      selectPanel('opt');
+                    } else {
+                      setZoneFilterDef('all');
+                      setSelectedDefId(targetId);
+                      setDefCheckedIds([]);
+                      selectPanel('hara');
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Right bento column: Evidence meter + Checklist tiles + PHT + Field Log */}
+              <section className="lg:col-span-7 rounded-lg border border-slate-300/80 dark:border-[#1E3440] bg-white dark:bg-[#0F1E26] p-4 space-y-4">
+                <div className="space-y-3">
+                  <AtlasEvidenceMeter
+                    score={optGate.score}
+                    threshold={75}
+                    unlocked={optGate.unlockedChemicalPht}
+                    label="1. Cek Skor Bukti Gejala (Gembok PHT Kimiawi)"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activeOpt.evidenceChecklist.map((item) => (
+                      <AtlasChecklistTile
+                        key={item.id}
+                        label={item.label}
+                        weight={item.weight}
+                        checked={optCheckedIds.includes(item.id)}
+                        onToggle={() => toggleCheck(optCheckedIds, setOptCheckedIds, item.id)}
+                      />
+                    ))}
+                  </div>
+
+                  <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {optGate.gateTier} — {optGate.tierSummary}
+                  </p>
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-[#1E3440] pt-3.5 space-y-2.5">
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                    2. Tindakan PHT Konservatif &amp; Hayati (Prioritas Utama)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activeOpt.conservativePhtActions.map((act, i) => {
+                      const spanFull =
+                        activeOpt.conservativePhtActions.length % 2 === 1 &&
+                        i === activeOpt.conservativePhtActions.length - 1;
+                      return (
+                        <div
+                          key={act}
+                          className={`p-2.5 rounded-md bg-slate-50 dark:bg-[#0B161D] border border-slate-200 dark:border-[#1E3440] text-xs text-slate-700 dark:text-slate-200 flex items-start gap-2 ${
+                            spanFull ? 'sm:col-span-2' : ''
+                          }`}
+                        >
+                          <span className="font-mono tabular-nums text-[10px] font-bold text-[#0C4A5E] dark:text-[#38BDF8] pt-0.5 shrink-0">
+                            {String(i + 1).padStart(2, '0')}
+                          </span>
+                          <span className="leading-snug">{act}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {!optGate.unlockedChemicalPht ? (
+                    <div className="p-3 rounded-md border border-amber-200 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                      <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        Produk kimiawi, merek substitusi &amp; takaran sendok/tutup botol terbuka otomatis setelah skor bukti mencapai minimal <strong>75%</strong>.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="rounded-md border border-sky-200 dark:border-sky-900 bg-sky-50/50 dark:bg-sky-950/20 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setIsOptChemOpen((o) => !o)}
+                        aria-expanded={isOptChemOpen}
+                        className="w-full p-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-sky-100/50 dark:hover:bg-sky-950/40 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <h4 className="text-xs font-bold text-[#0C4A5E] dark:text-[#7DD3FC] flex items-center gap-1.5">
+                            <Droplets className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>Opsi Produk Kimiawi, Substitusi &amp; Kalkulator Tangki</span>
+                          </h4>
+                          <p className="text-[11px] text-slate-600 dark:text-[#8CB0C2] mt-0.5">
+                            {activeOpt.chemicalProducts.length} pilihan merek · Tangki {tankSize} L
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C4A5E] dark:text-[#7DD3FC] shrink-0">
+                          {isOptChemOpen ? 'Tutup' : 'Buka'}
+                          {isOptChemOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </span>
+                      </button>
+
+                      {isOptChemOpen && (
+                        <div className="px-3 pb-3 space-y-3 border-t border-sky-200/80 dark:border-sky-900/70 pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                              Ukuran Tangki Semprot:
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {([14, 16, 20] as const).map((vol) => (
+                                <button
+                                  key={vol}
+                                  type="button"
+                                  onClick={() => {
+                                    setCustomTankMode(false);
+                                    setTankSize(vol);
+                                    setCustomTankDraft(String(vol));
+                                  }}
+                                  className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold ${
+                                    !customTankMode && tankSize === vol
+                                      ? 'bg-[#0C4A5E] dark:bg-[#38BDF8] text-white dark:text-[#081217]'
+                                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                                  }`}
+                                >
+                                  {vol} L
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setCustomTankMode(true)}
+                                className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                                  customTankMode
+                                    ? 'bg-[#0C4A5E] dark:bg-[#38BDF8] text-white dark:text-[#081217]'
+                                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                Manual
+                              </button>
+                              {customTankMode && (
+                                <div className="inline-flex items-center gap-1 ml-1">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    aria-label="Volume tangki semprot manual (liter)"
+                                    value={customTankDraft}
+                                    onChange={(e) => {
+                                      const draft = sanitizeDecimalDraft(e.target.value);
+                                      setCustomTankDraft(draft);
+                                      const parsed = parseFlexibleDecimal(draft);
+                                      if (Number.isFinite(parsed) && parsed > 0) {
+                                        setTankSize(Math.max(1, Math.min(5000, Number(parsed.toFixed(1)))));
+                                      }
+                                    }}
+                                    placeholder="Mis. 18"
+                                    className="w-16 min-h-[28px] px-2 py-0.5 rounded-md border border-sky-400 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums"
+                                  />
+                                  <span className="text-[11px] font-semibold">L</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded-md bg-white/80 dark:bg-slate-900/80 border border-sky-200/80 dark:border-sky-900 text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+                            {FARMING_MEASURES_GUIDE.map((g) => (
+                              <p key={g}>• {g}</p>
+                            ))}
+                          </div>
+                          <div className="space-y-2.5">
+                            {activeOpt.chemicalProducts.map((prod) => renderChemicalProductCard(prod))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-[#1E3440] pt-3.5 flex flex-wrap items-end gap-3">
+                  <div className="w-32">
+                    <label htmlFor="opt-trees-atlas" className="block text-[11px] font-semibold mb-1">
+                      Pohon Bergejala
+                    </label>
+                    <input
+                      id="opt-trees-atlas"
+                      type="number"
+                      min={1}
+                      value={affectedTreesInput}
+                      onChange={(e) => setAffectedTreesInput(e.target.value)}
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B161D] text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-[180px]">
+                    <label htmlFor="opt-notes-atlas" className="block text-[11px] font-semibold mb-1">
+                      Catatan Sensus
+                    </label>
+                    <input
+                      id="opt-notes-atlas"
+                      type="text"
+                      value={optNotesInput}
+                      onChange={(e) => setOptNotesInput(e.target.value)}
+                      placeholder="Contoh: Baris 2-5 dekat naungan rapat"
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B161D] text-xs"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveDiagnosisLog('opt')}
+                    className="min-h-[40px] px-4 py-2 rounded-md bg-[#0C4A5E] dark:bg-[#38BDF8] text-white dark:text-[#081217] text-xs font-bold hover:opacity-90 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    Simpan ke Field Log
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {subView === 'opt' && isRoastery && (
+          <div className="space-y-6">
+            {/* Stage 1: Full-width Expandable Vinyl-Spine Poster Gallery */}
+            <RoasteryOptSpineStage
+              opts={filteredOpts}
+              activeOpt={activeOpt}
+              optFilter={optFilter}
+              onFilterChange={(f) => {
+                setOptFilter(f);
+                const nextList = f === 'all' ? COFFEE_OPTS : COFFEE_OPTS.filter((o) => o.category === f);
+                if (nextList.length > 0 && !nextList.some((o) => o.id === selectedOptId)) {
+                  setSelectedOptId(nextList[0].id);
+                  setOptCheckedIds([]);
+                }
+              }}
+              onSelectOpt={(id) => {
+                setSelectedOptId(id);
+                setOptCheckedIds([]);
+              }}
+              onExpandActive={() =>
+                setLightboxImage({
+                  url: activeOpt.imageUrl,
+                  title: `${activeOpt.name} (${activeOpt.latinName})`,
+                  caption: activeOpt.imageCaption,
+                })
+              }
+            />
+
+            {/* Stage 2: Open Broadsheet (Left narrative on canvas + Right Cupping Receipt) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+              {/* Left open editorial column — no enclosing card box */}
+              <div className="lg:col-span-5 space-y-5">
+                <div className="space-y-2 pb-4 border-b border-[#D8C9B5] dark:border-[#3A2B22]">
+                  <p className="text-xs italic font-display text-[#8B5A3C] dark:text-[#D49A6A]">
+                    {activeOpt.imageCaption}
+                  </p>
+                  <p className="font-display text-[15px] text-[#3F2E23] dark:text-[#E5D7C8] leading-relaxed">
+                    {activeOpt.summary}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="font-display font-bold text-sm text-[#241812] dark:text-[#F5ECE2]">
+                    Ciri Gejala Lapangan
+                  </h3>
+                  <ul className="space-y-2 text-xs sm:text-[13px] text-[#4A382B] dark:text-[#D9C7B6]">
+                    {activeOpt.symptoms.map((s, i) => (
+                      <li key={s} className="flex items-start gap-2.5 pb-2 border-b border-dotted border-[#D8C9B5] dark:border-[#3A2B22] last:border-b-0 last:pb-0">
+                        <span className="font-display italic font-bold text-[#8B5A3C] dark:text-[#E0A16A] shrink-0 w-5">
+                          {toRomanIndex(i)}.
+                        </span>
+                        <span className="leading-snug">{s}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="space-y-2 pt-2">
+                  <h3 className="font-display font-bold text-sm text-[#241812] dark:text-[#F5ECE2]">
+                    Penanganan Konservatif &amp; Hayati
+                  </h3>
+                  <ol className="space-y-2 text-xs sm:text-[13px] text-[#4A382B] dark:text-[#D9C7B6]">
+                    {activeOpt.conservativePhtActions.map((act, i) => (
+                      <li
+                        key={act}
+                        className="flex items-start gap-2.5 pb-2 border-b border-dotted border-[#D8C9B5] dark:border-[#3A2B22] last:border-b-0 last:pb-0"
+                      >
+                        <span className="font-mono tabular-nums text-[11px] font-bold text-[#A0522D] dark:text-[#E0A16A] shrink-0 pt-0.5 w-5">
+                          0{i + 1}
+                        </span>
+                        <span className="leading-snug">{act}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                <RoasteryPhotoNoteCard
+                  aiLoading={aiLoading}
+                  aiPreviewUrl={aiPreviewUrl}
+                  aiError={aiError}
+                  aiResult={aiResult}
+                  onUpload={(e) => void handlePhotoUpload(e)}
+                  onClear={handleClearPhotoScreening}
+                  canJump={Boolean(
+                    aiResult &&
+                      (COFFEE_OPTS.some((o) => o.id === aiResult.targetId) ||
+                        COFFEE_DEFICIENCIES.some((d) => d.id === aiResult.targetId))
+                  )}
+                  onJumpToTarget={(targetId) => {
+                    if (COFFEE_OPTS.some((o) => o.id === targetId)) {
+                      setOptFilter('all');
+                      setSelectedOptId(targetId);
+                      setOptCheckedIds([]);
+                      selectPanel('opt');
+                    } else {
+                      setZoneFilterDef('all');
+                      setSelectedDefId(targetId);
+                      setDefCheckedIds([]);
+                      selectPanel('hara');
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Right column: Specialty Coffee Cupping / Diagnosis Ticket */}
+              <section className="lg:col-span-7 border-y-2 border-dashed border-[#C9B9A3] dark:border-[#49382E] bg-[#FFFDF8] dark:bg-[#1B1410] px-4 py-5 sm:px-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EAE0D1] dark:border-[#342720]">
+                  <span className="font-mono text-[11px] font-semibold tracking-wider text-[#6E5646] dark:text-[#C5AE9B] uppercase">
+                    Tiket Uji Bukti · {activeOpt.name}
+                  </span>
+                  <span className="font-mono tabular-nums text-[11px] text-[#8B5A3C] dark:text-[#E0A16A]">
+                    Cek ulang +{activeOpt.recheckDays} hari
+                  </span>
+                </div>
+
+                <RoasteryEvidenceDial
+                  score={optGate.score}
+                  threshold={75}
+                  unlocked={optGate.unlockedChemicalPht}
+                  heading="Diagnosis Bertahap (Ambang Kimiawi ≥ 75%)"
+                  caption={`${optGate.gateTier} — ${optGate.tierSummary}`}
+                />
+
+                <div className="divide-y divide-dotted divide-[#DED2C0] dark:divide-[#342720]">
+                  {activeOpt.evidenceChecklist.map((item) => (
+                    <RoasteryChecklistRow
+                      key={item.id}
+                      label={item.label}
+                      weight={item.weight}
+                      checked={optCheckedIds.includes(item.id)}
+                      onToggle={() => toggleCheck(optCheckedIds, setOptCheckedIds, item.id)}
+                    />
+                  ))}
+                </div>
+
+                {!optGate.unlockedChemicalPht ? (
+                  <div className="p-3 rounded-sm border border-dashed border-[#D6A982] dark:border-[#6B4423] bg-[#FBF2E6] dark:bg-[#261810] text-xs text-[#6B3818] dark:text-[#E8C09B] flex items-start gap-2">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Rekomendasi bahan kimiawi, merek substitusi &amp; takaran sendok/tutup botol terbuka setelah skor bukti mencapai minimal <strong>75%</strong>.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="rounded-sm border border-[#DFBFA1] dark:border-[#7C3A1B] bg-[#F6E7D8]/50 dark:bg-[#2A1B13] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setIsOptChemOpen((o) => !o)}
+                      aria-expanded={isOptChemOpen}
+                      className="w-full p-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[#F6E7D8] dark:hover:bg-[#342218] transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <h4 className="font-display font-bold text-xs text-[#5C2D16] dark:text-[#E8B685] flex items-center gap-1.5">
+                          <Droplets className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Opsi Produk Kimiawi, Substitusi &amp; Kalkulator Tangki</span>
+                        </h4>
+                        <p className="text-[11px] text-[#7B6251] dark:text-[#C5AE9B] mt-0.5">
+                          {activeOpt.chemicalProducts.length} pilihan merek · Tangki {tankSize} L
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C2D16] dark:text-[#E8B685] shrink-0">
+                        {isOptChemOpen ? 'Tutup' : 'Buka'}
+                        {isOptChemOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </span>
+                    </button>
+
+                    {isOptChemOpen && (
+                      <div className="px-3 pb-3 space-y-3 border-t border-[#DFBFA1]/70 dark:border-[#5C2D16] pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#5C2D16] dark:text-[#E8B685]">
+                            Ukuran Tangki Semprot:
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {([14, 16, 20] as const).map((vol) => (
+                              <button
+                                key={vol}
+                                type="button"
+                                onClick={() => {
+                                  setCustomTankMode(false);
+                                  setTankSize(vol);
+                                  setCustomTankDraft(String(vol));
+                                }}
+                                className={`px-2.5 py-1 rounded-sm text-xs font-mono font-bold ${
+                                  !customTankMode && tankSize === vol
+                                    ? 'bg-[#5C2D16] dark:bg-[#E0A16A] text-[#FFFDF8] dark:text-[#1A110C]'
+                                    : 'bg-[#FFFDF8] dark:bg-[#1E1612] border border-[#DED2C0] dark:border-[#3E2F26]'
+                                }`}
+                              >
+                                {vol} L
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => setCustomTankMode(true)}
+                              className={`px-2.5 py-1 rounded-sm text-xs font-bold ${
+                                customTankMode
+                                  ? 'bg-[#5C2D16] dark:bg-[#E0A16A] text-[#FFFDF8] dark:text-[#1A110C]'
+                                  : 'bg-[#FFFDF8] dark:bg-[#1E1612] border border-[#DED2C0] dark:border-[#3E2F26]'
+                              }`}
+                            >
+                              Manual
+                            </button>
+                            {customTankMode && (
+                              <div className="inline-flex items-center gap-1 ml-1">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  aria-label="Volume tangki semprot manual (liter)"
+                                  value={customTankDraft}
+                                  onChange={(e) => {
+                                    const draft = sanitizeDecimalDraft(e.target.value);
+                                    setCustomTankDraft(draft);
+                                    const parsed = parseFlexibleDecimal(draft);
+                                    if (Number.isFinite(parsed) && parsed > 0) {
+                                      setTankSize(Math.max(1, Math.min(5000, Number(parsed.toFixed(1)))));
+                                    }
+                                  }}
+                                  placeholder="Mis. 18"
+                                  className="w-16 min-h-[28px] px-2 py-0.5 rounded-sm border border-[#A0522D] dark:border-[#E0A16A] bg-[#FFFDF8] dark:bg-[#140F0C] text-xs font-mono tabular-nums"
+                                />
+                                <span className="text-[11px] font-semibold">L</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-sm bg-[#FFFDF8]/85 dark:bg-[#1E1612]/90 border border-[#DED2C0] dark:border-[#3E2F26] text-[11px] text-[#5B4638] dark:text-[#C5AE9B] space-y-0.5">
+                          {FARMING_MEASURES_GUIDE.map((g) => (
+                            <p key={g}>• {g}</p>
+                          ))}
+                        </div>
+                        <div className="space-y-2.5">
+                          {activeOpt.chemicalProducts.map((prod) => renderChemicalProductCard(prod))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="border-t border-dotted border-[#D3C3AE] dark:border-[#3E2F26] pt-3.5 flex flex-wrap items-end gap-3">
+                  <div className="w-28">
+                    <label htmlFor="opt-trees-roastery" className="block text-[11px] font-semibold text-[#4A382B] dark:text-[#D9C7B6] mb-1">
+                      Pohon Bergejala
+                    </label>
+                    <input
+                      id="opt-trees-roastery"
+                      type="number"
+                      min={1}
+                      value={affectedTreesInput}
+                      onChange={(e) => setAffectedTreesInput(e.target.value)}
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-sm border border-[#C9B9A3] dark:border-[#49382E] bg-[#FAF5EC] dark:bg-[#140F0C] text-xs font-mono tabular-nums text-[#241812] dark:text-[#F5ECE2]"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-[180px]">
+                    <label htmlFor="opt-notes-roastery" className="block text-[11px] font-semibold text-[#4A382B] dark:text-[#D9C7B6] mb-1">
+                      Catatan Sensus
+                    </label>
+                    <input
+                      id="opt-notes-roastery"
+                      type="text"
+                      value={optNotesInput}
+                      onChange={(e) => setOptNotesInput(e.target.value)}
+                      placeholder="Contoh: Baris 2-5 dekat naungan rapat"
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-sm border border-[#C9B9A3] dark:border-[#49382E] bg-[#FAF5EC] dark:bg-[#140F0C] text-xs text-[#241812] dark:text-[#F5ECE2]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveDiagnosisLog('opt')}
+                    className="min-h-[40px] px-4 py-2 rounded-sm bg-[#5C2D16] dark:bg-[#E0A16A] text-[#FFFDF8] dark:text-[#1A110C] text-xs font-bold hover:opacity-90 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    Simpan ke Field Log
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {subView === 'opt' && !isAtlas && !isRoastery && (
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* Left selector & Photo screening */}
           <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-20">
@@ -1180,7 +1758,472 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         )}
 
         {/* PANEL 2: DEFISIENSI HARA */}
-        {subView === 'hara' && (
+        {subView === 'hara' && isAtlas && (
+          <div className="space-y-4">
+            <AtlasHaraCardDeck
+              defs={filteredDefs}
+              activeDef={activeDef}
+              zoneFilterDef={zoneFilterDef}
+              onZoneChange={(nextZone) => {
+                setZoneFilterDef(nextZone);
+                const nextList =
+                  nextZone === 'all'
+                    ? COFFEE_DEFICIENCIES
+                    : COFFEE_DEFICIENCIES.filter((d) => d.zone === nextZone);
+                if (nextList.length > 0 && !nextList.some((d) => d.id === selectedDefId)) {
+                  setSelectedDefId(nextList[0].id);
+                  setDefCheckedIds([]);
+                }
+              }}
+              onSelectDef={(id) => {
+                setSelectedDefId(id);
+                setDefCheckedIds([]);
+              }}
+            />
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+              <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-16">
+                <AtlasSpecimenHero
+                  imageUrl={activeDef.imageUrl}
+                  imageCaption={activeDef.imageCaption}
+                  kicker={activeDef.zoneLabel}
+                  title={activeDef.title}
+                  symbol={activeDef.symbol}
+                  accentColor={activeDef.accentColor}
+                  onExpand={() =>
+                    setLightboxImage({
+                      url: activeDef.imageUrl,
+                      title: activeDef.title,
+                      caption: activeDef.imageCaption,
+                    })
+                  }
+                />
+
+                <div className="rounded-lg border border-slate-300/80 dark:border-[#1E3440] bg-white dark:bg-[#0F1E26] p-3.5 space-y-2">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {activeDef.summary}
+                  </p>
+                  <div className="border-t border-slate-200 dark:border-[#1E3440] pt-2.5 space-y-1">
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                      Ciri Visual Utama
+                    </h3>
+                    <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                      {activeDef.visualCues.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {detailMode === 'profesional' && (
+                  <div className="rounded-lg border border-slate-300/80 dark:border-[#1E3440] bg-white dark:bg-[#0F1E26] p-3.5 space-y-1.5 text-xs">
+                    <h3 className="font-bold text-slate-900 dark:text-white">
+                      Protokol Leaf Sampling Kopi (Daun Pasangan ke-3/4)
+                    </h3>
+                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Ambil sampel pasangan daun ke-3 atau ke-4 dari ujung cabang plagiotrop di 4 arah mata angin pada 20 pohon acak per blok.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <section className="lg:col-span-7 rounded-lg border border-slate-300/80 dark:border-[#1E3440] bg-white dark:bg-[#0F1E26] p-4 space-y-4">
+                <div className="space-y-3">
+                  <AtlasEvidenceMeter
+                    score={defGate.score}
+                    label="Checklist Validasi Gejala Hara"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activeDef.diagnosticChecklist.map((item) => (
+                      <AtlasChecklistTile
+                        key={item.id}
+                        label={item.label}
+                        weight={item.weight}
+                        checked={defCheckedIds.includes(item.id)}
+                        onToggle={() => toggleCheck(defCheckedIds, setDefCheckedIds, item.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs border-t border-slate-200 dark:border-[#1E3440] pt-3.5">
+                  <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B161D] border border-slate-200 dark:border-[#1E3440] space-y-1">
+                    <p className="font-bold text-slate-900 dark:text-white">Dosis Koreksi Tanah (Utama)</p>
+                    <p className="text-slate-600 dark:text-slate-300 leading-snug">{activeDef.soilCorrectionDose}</p>
+                  </div>
+                  <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0B161D] border border-slate-200 dark:border-[#1E3440] space-y-1">
+                    <p className="font-bold text-slate-900 dark:text-white">Pupuk Daun / Foliar (Penolong)</p>
+                    <p className="text-slate-600 dark:text-slate-300 leading-snug">{activeDef.foliarCorrectionDose}</p>
+                  </div>
+                </div>
+
+                <div className="rounded-md border border-sky-200 dark:border-sky-900 bg-sky-50/50 dark:bg-sky-950/20 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsDefChemOpen((o) => !o)}
+                    aria-expanded={isDefChemOpen}
+                    className="w-full p-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-sky-100/50 dark:hover:bg-sky-950/40 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs font-bold text-[#0C4A5E] dark:text-[#7DD3FC] flex items-center gap-1.5">
+                        <Droplets className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Opsi Produk Kimiawi, Substitusi &amp; Takaran ({activeDef.symbol})</span>
+                      </h3>
+                      <p className="text-[11px] text-slate-600 dark:text-[#8CB0C2] mt-0.5">
+                        {activeDef.chemicalOptions.length} pilihan pupuk &amp; merek · Tangki {tankSize} L
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C4A5E] dark:text-[#7DD3FC] shrink-0">
+                      {isDefChemOpen ? 'Tutup' : 'Buka'}
+                      {isDefChemOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </span>
+                  </button>
+
+                  {isDefChemOpen && (
+                    <div className="px-3 pb-3 space-y-3 border-t border-sky-200/80 dark:border-sky-900/70 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                          Ukuran Tangki Semprot / Kocor:
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {([14, 16, 20] as const).map((vol) => (
+                            <button
+                              key={vol}
+                              type="button"
+                              onClick={() => {
+                                setCustomTankMode(false);
+                                setTankSize(vol);
+                                setCustomTankDraft(String(vol));
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold ${
+                                !customTankMode && tankSize === vol
+                                  ? 'bg-[#0C4A5E] dark:bg-[#38BDF8] text-white dark:text-[#081217]'
+                                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {vol} L
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setCustomTankMode(true)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                              customTankMode
+                                ? 'bg-[#0C4A5E] dark:bg-[#38BDF8] text-white dark:text-[#081217]'
+                                : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            Manual
+                          </button>
+                          {customTankMode && (
+                            <div className="inline-flex items-center gap-1 ml-1">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                aria-label="Volume tangki kocor/semprot manual (liter)"
+                                value={customTankDraft}
+                                onChange={(e) => {
+                                  const draft = sanitizeDecimalDraft(e.target.value);
+                                  setCustomTankDraft(draft);
+                                  const parsed = parseFlexibleDecimal(draft);
+                                  if (Number.isFinite(parsed) && parsed > 0) {
+                                    setTankSize(Math.max(1, Math.min(5000, Number(parsed.toFixed(1)))));
+                                  }
+                                }}
+                                placeholder="Mis. 25"
+                                className="w-16 min-h-[28px] px-2 py-0.5 rounded-md border border-sky-400 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums"
+                              />
+                              <span className="text-[11px] font-semibold">L</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-md bg-white/80 dark:bg-slate-900/80 border border-sky-200/80 dark:border-sky-900 text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+                        {FARMING_MEASURES_GUIDE.map((g) => (
+                          <p key={g}>• {g}</p>
+                        ))}
+                      </div>
+                      <div className="space-y-2.5">
+                        {activeDef.chemicalOptions.map((prod) => renderChemicalProductCard(prod))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{activeDef.cautionNote}</span>
+                </p>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveDiagnosisLog('deficiency')}
+                    className="min-h-[42px] px-4 py-2 rounded-md bg-[#0C4A5E] dark:bg-[#38BDF8] text-white dark:text-[#081217] text-xs font-bold hover:opacity-90 flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    Simpan Diagnosis Hara ke Field Log
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {subView === 'hara' && isRoastery && (
+          <div className="space-y-6">
+            {/* Stage 1: Full-width Pantone Botanical Nutrient Swatch Bar */}
+            <RoasteryHaraSwatchStrip
+              defs={filteredDefs}
+              activeDef={activeDef}
+              zoneFilterDef={zoneFilterDef}
+              onZoneChange={(nextZone) => {
+                setZoneFilterDef(nextZone);
+                const nextList =
+                  nextZone === 'all'
+                    ? COFFEE_DEFICIENCIES
+                    : COFFEE_DEFICIENCIES.filter((d) => d.zone === nextZone);
+                if (nextList.length > 0 && !nextList.some((d) => d.id === selectedDefId)) {
+                  setSelectedDefId(nextList[0].id);
+                  setDefCheckedIds([]);
+                }
+              }}
+              onSelectDef={(id) => {
+                setSelectedDefId(id);
+                setDefCheckedIds([]);
+              }}
+            />
+
+            {/* Stage 2: Open Broadsheet (Left photo + prose on canvas, Right Brew-Recipe Ledger) */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+              <div className="lg:col-span-5 space-y-4">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      url: activeDef.imageUrl,
+                      title: activeDef.title,
+                      caption: activeDef.imageCaption,
+                    })
+                  }
+                  className="group relative block w-full overflow-hidden rounded-lg bg-[#1A110C] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A0522D]"
+                >
+                  <div className="relative aspect-[16/10] w-full">
+                    <img
+                      src={activeDef.imageUrl}
+                      alt={activeDef.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#140D09]/75 via-transparent to-transparent" />
+                    <span
+                      className="absolute top-3 left-3 w-10 h-10 rounded-sm flex items-center justify-center font-display text-lg font-bold text-white shadow-md"
+                      style={{ backgroundColor: activeDef.accentColor }}
+                    >
+                      {activeDef.symbol}
+                    </span>
+                    <span className="absolute bottom-2.5 right-3 px-2.5 py-1 rounded-sm bg-[#140D09]/75 text-[#F5ECE2] text-[10px] font-semibold inline-flex items-center gap-1">
+                      <Expand className="w-3 h-3" aria-hidden="true" />
+                      Perbesar
+                    </span>
+                  </div>
+                </button>
+
+                <div className="space-y-1.5">
+                  <p className="text-[11px] italic font-display text-[#8B5A3C] dark:text-[#D49A6A]">
+                    Unsur Esensial · {activeDef.zoneLabel}
+                  </p>
+                  <h2 className="font-display text-2xl font-bold text-[#241812] dark:text-[#F5ECE2] leading-tight">
+                    {activeDef.title}
+                  </h2>
+                  <p className="text-sm text-[#3F2E23] dark:text-[#E5D7C8] leading-relaxed">
+                    {activeDef.summary}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-[#D8C9B5] dark:border-[#3A2B22]">
+                  <h3 className="font-display font-bold text-sm text-[#241812] dark:text-[#F5ECE2]">
+                    Ciri Visual Utama
+                  </h3>
+                  <ul className="space-y-2 text-xs sm:text-[13px] text-[#4A382B] dark:text-[#D9C7B6]">
+                    {activeDef.visualCues.map((c, i) => (
+                      <li key={c} className="flex items-start gap-2.5 pb-2 border-b border-dotted border-[#D8C9B5] dark:border-[#3A2B22] last:border-b-0 last:pb-0">
+                        <span className="font-display italic font-bold text-[#8B5A3C] dark:text-[#E0A16A] shrink-0 w-5">
+                          {toRomanIndex(i)}.
+                        </span>
+                        <span className="leading-snug">{c}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {detailMode === 'profesional' && (
+                  <div className="pt-3 border-t border-dashed border-[#C9B9A3] dark:border-[#49382E] space-y-1 text-xs">
+                    <h3 className="font-display font-bold text-[#241812] dark:text-[#F5ECE2]">
+                      Protokol Leaf Sampling (Daun ke-3/4)
+                    </h3>
+                    <p className="text-[#5B4638] dark:text-[#C5AE9B] leading-relaxed">
+                      Ambil pasangan daun ke-3 atau ke-4 dari ujung cabang plagiotrop di 4 arah mata angin pada 20 pohon acak per blok.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Right Column: Brew-Recipe Correction Ledger */}
+              <section className="lg:col-span-7 border-y-2 border-dashed border-[#C9B9A3] dark:border-[#49382E] bg-[#FFFDF8] dark:bg-[#1B1410] px-4 py-5 sm:px-6 space-y-5">
+                <RoasteryRoastCurveRuler
+                  score={defGate.score}
+                  heading="Skala Validasi Gejala Hara"
+                  caption="Centang ciri yang terlihat di kebun sebelum menentukan dosis koreksi."
+                />
+
+                <div className="divide-y divide-dotted divide-[#DED2C0] dark:divide-[#342720]">
+                  {activeDef.diagnosticChecklist.map((item) => (
+                    <RoasteryChecklistRow
+                      key={item.id}
+                      label={item.label}
+                      weight={item.weight}
+                      checked={defCheckedIds.includes(item.id)}
+                      onToggle={() => toggleCheck(defCheckedIds, setDefCheckedIds, item.id)}
+                    />
+                  ))}
+                </div>
+
+                {/* Hairline-divided 2-column dosage ledger (no nested rounded boxes) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#EAE0D1] dark:border-[#342720] text-xs">
+                  <div className="space-y-1">
+                    <p className="font-mono text-[10px] font-bold tracking-wider uppercase text-[#8B5A3C] dark:text-[#E0A16A]">
+                      Resep 01 · Tanah (Utama)
+                    </p>
+                    <p className="text-[#3F2E23] dark:text-[#E5D7C8] leading-relaxed">
+                      {activeDef.soilCorrectionDose}
+                    </p>
+                  </div>
+                  <div className="space-y-1 sm:border-l sm:border-dotted sm:border-[#D3C3AE] sm:dark:border-[#3E2F26] sm:pl-4">
+                    <p className="font-mono text-[10px] font-bold tracking-wider uppercase text-[#8B5A3C] dark:text-[#E0A16A]">
+                      Resep 02 · Foliar (Penolong)
+                    </p>
+                    <p className="text-[#3F2E23] dark:text-[#E5D7C8] leading-relaxed">
+                      {activeDef.foliarCorrectionDose}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-sm border border-[#DFBFA1] dark:border-[#7C3A1B] bg-[#F6E7D8]/50 dark:bg-[#2A1B13] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsDefChemOpen((o) => !o)}
+                    aria-expanded={isDefChemOpen}
+                    className="w-full p-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[#F6E7D8] dark:hover:bg-[#342218] transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-display font-bold text-xs text-[#5C2D16] dark:text-[#E8B685] flex items-center gap-1.5">
+                        <Droplets className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Opsi Produk Kimiawi, Substitusi &amp; Takaran ({activeDef.symbol})</span>
+                      </h3>
+                      <p className="text-[11px] text-[#7B6251] dark:text-[#C5AE9B] mt-0.5">
+                        {activeDef.chemicalOptions.length} pilihan pupuk &amp; merek · Tangki {tankSize} L
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C2D16] dark:text-[#E8B685] shrink-0">
+                      {isDefChemOpen ? 'Tutup' : 'Buka'}
+                      {isDefChemOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </span>
+                  </button>
+
+                  {isDefChemOpen && (
+                    <div className="px-3 pb-3 space-y-3 border-t border-[#DFBFA1]/70 dark:border-[#5C2D16] pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#5C2D16] dark:text-[#E8B685]">
+                          Ukuran Tangki Semprot / Kocor:
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {([14, 16, 20] as const).map((vol) => (
+                            <button
+                              key={vol}
+                              type="button"
+                              onClick={() => {
+                                setCustomTankMode(false);
+                                setTankSize(vol);
+                                setCustomTankDraft(String(vol));
+                              }}
+                              className={`px-2.5 py-1 rounded-sm text-xs font-mono font-bold ${
+                                !customTankMode && tankSize === vol
+                                  ? 'bg-[#5C2D16] dark:bg-[#E0A16A] text-[#FFFDF8] dark:text-[#1A110C]'
+                                  : 'bg-[#FFFDF8] dark:bg-[#1E1612] border border-[#DED2C0] dark:border-[#3E2F26]'
+                              }`}
+                            >
+                              {vol} L
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setCustomTankMode(true)}
+                            className={`px-2.5 py-1 rounded-sm text-xs font-bold ${
+                              customTankMode
+                                ? 'bg-[#5C2D16] dark:bg-[#E0A16A] text-[#FFFDF8] dark:text-[#1A110C]'
+                                : 'bg-[#FFFDF8] dark:bg-[#1E1612] border border-[#DED2C0] dark:border-[#3E2F26]'
+                            }`}
+                          >
+                            Manual
+                          </button>
+                          {customTankMode && (
+                            <div className="inline-flex items-center gap-1 ml-1">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                aria-label="Volume tangki kocor/semprot manual (liter)"
+                                value={customTankDraft}
+                                onChange={(e) => {
+                                  const draft = sanitizeDecimalDraft(e.target.value);
+                                  setCustomTankDraft(draft);
+                                  const parsed = parseFlexibleDecimal(draft);
+                                  if (Number.isFinite(parsed) && parsed > 0) {
+                                    setTankSize(Math.max(1, Math.min(5000, Number(parsed.toFixed(1)))));
+                                  }
+                                }}
+                                placeholder="Mis. 25"
+                                className="w-16 min-h-[28px] px-2 py-0.5 rounded-sm border border-[#A0522D] dark:border-[#E0A16A] bg-[#FFFDF8] dark:bg-[#140F0C] text-xs font-mono tabular-nums"
+                              />
+                              <span className="text-[11px] font-semibold">L</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-sm bg-[#FFFDF8]/85 dark:bg-[#1E1612]/90 border border-[#DED2C0] dark:border-[#3E2F26] text-[11px] text-[#5B4638] dark:text-[#C5AE9B] space-y-0.5">
+                        {FARMING_MEASURES_GUIDE.map((g) => (
+                          <p key={g}>• {g}</p>
+                        ))}
+                      </div>
+                      <div className="space-y-2.5">
+                        {activeDef.chemicalOptions.map((prod) => renderChemicalProductCard(prod))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-xs text-[#8A4212] dark:text-[#F0B87C] flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{activeDef.cautionNote}</span>
+                </p>
+
+                <div className="flex justify-end border-t border-dotted border-[#D3C3AE] dark:border-[#3E2F26] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveDiagnosisLog('deficiency')}
+                    className="min-h-[42px] px-4 py-2 rounded-sm bg-[#5C2D16] dark:bg-[#E0A16A] text-[#FFFDF8] dark:text-[#1A110C] text-xs font-bold hover:opacity-90 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    Simpan Diagnosis Hara ke Field Log
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {subView === 'hara' && !isAtlas && !isRoastery && (
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-20">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5">

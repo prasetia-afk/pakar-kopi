@@ -20,7 +20,9 @@ import {
 import heroPlantationImg from '../assets/images/coffee_hero_plantation_1797351340493.jpg';
 import roasteryHeroImg from '../assets/images/roastery_hero_bg_1797871350321.jpg';
 import atlasHeroImg from '../assets/images/atlas_hero_bg_1797871352149.jpg';
+import { AtlasBeranda } from '../components/AtlasBeranda';
 import { LocationPickerModal, type LocationPickerTab } from '../components/LocationPickerModal';
+import { RoasteryBeranda, type BerandaThemeSharedProps } from '../components/RoasteryBeranda';
 import { SeasonCalendarCard } from '../components/SeasonCalendarCard';
 import { DualBarChart } from '../components/SimpleCharts';
 import { getCultivarById } from '../domain/coffeeCultivars';
@@ -1294,50 +1296,77 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
         </section>
       ) : null;
 
+  const sharedThemeProps: BerandaThemeSharedProps = {
+    block,
+    heroSrc: heroMedia.src,
+    heroAlt: heroMedia.alt,
+    heroImgError,
+    onHeroImgError: () => setHeroImgError(true),
+    cultivarName: cultivar.name,
+    cultivarPotentialKgHa: cultivar.potentialGreenBeanTonHa * 1000,
+    coopSettings,
+    detailMode,
+    isMandorView,
+    currentYear,
+    currentMonth,
+    availableYears,
+    periodYear,
+    onPeriodYearChange: setPeriodYear,
+    periodLabel,
+    financials,
+    realizedChemKg,
+    grandTotalChemKg: precision.grandTotalChemicalKg,
+    fertilizerProgressPct,
+    activeFieldLogsCount: activeFieldLogs.length,
+    upcomingReminders,
+    weather,
+    weatherLoading,
+    weatherError,
+    weatherSyncedAt,
+    weatherRegimeLabel,
+    onRefreshWeather: () =>
+      void fetchWeather(block.latitude, block.longitude, block.bmkgAdm4Code, true),
+    onOpenLocation: openLocationModal,
+    fertilizations,
+    fieldLogs,
+    announcements,
+    displayedAnnouncements,
+    targetedAnnouncementsIds: groupedAnnouncements.targeted.map((a) => a.id),
+    unreadAnnCount,
+    readSet,
+    showAllAnn,
+    onToggleShowAllAnn: () => setShowAllAnn((v) => !v),
+    showOtherGroupAnn,
+    onToggleOtherGroupAnn: () => setShowOtherGroupAnn((v) => !v),
+    hiddenGroupAnnCount: groupedAnnouncements.hiddenCount,
+    memberGroupLabel,
+    onMarkAnnRead: markAnnouncementsRead,
+    duesEval,
+    showAllDuesMonths,
+    onToggleAllDuesMonths: () => setShowAllDuesMonths((v) => !v),
+    phenologyStages: COFFEE_PHENOLOGY_STAGES,
+    activePhenologyStage,
+    onSelectPhenology: setSelectedPhenologyId,
+    showAllPhenology,
+    onToggleShowAllPhenology: () => setShowAllPhenology((v) => !v),
+    ageYears: precision.ageYears,
+    ageClassLabel: precision.ageClass.label.split(' (')[0],
+    onNavigateTab,
+    onQuickHarvest,
+    onEditBlock,
+    onOpenPocketGuide,
+    isTonaseChartOpen,
+    onToggleTonaseChart: () => setIsTonaseChartOpen((o) => !o),
+    isCashChartOpen,
+    onToggleCashChart: () => setIsCashChartOpen((o) => !o),
+  };
+
   return (
     <div className={isAtlas ? 'space-y-3' : 'space-y-4'}>
       {isRoastery ? (
-        <>
-          {/* Sangrai Klasik: Editorial Split-Masthead Magazine Ledger */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-            <div className="lg:col-span-7">{heroSection}</div>
-            <div className="lg:col-span-5">{kpiSection}</div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-            <div className="lg:col-span-8">{announcementsSection}</div>
-            <div className="lg:col-span-4">{duesSection}</div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            <div className="lg:col-span-6">{weatherSection}</div>
-            <div className="lg:col-span-6">{calendarSection}</div>
-          </div>
-
-          {quickActionsSection}
-          {chartsSection}
-          {phenologySection}
-        </>
+        <RoasteryBeranda {...sharedThemeProps} />
       ) : isAtlas ? (
-        <>
-          {/* Atlas Lab: Mission-Control Telemetry Cockpit with Sticky Action Rail */}
-          {heroSection}
-          {kpiSection}
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-            <div className="lg:col-span-8 space-y-3 min-w-0">
-              {weatherSection}
-              {chartsSection}
-              {phenologySection}
-              {announcementsSection}
-            </div>
-            <aside className="lg:col-span-4 space-y-3 lg:sticky lg:top-[4.25rem] min-w-0">
-              {quickActionsSection}
-              {calendarSection}
-              {duesSection}
-            </aside>
-          </div>
-        </>
+        <AtlasBeranda {...sharedThemeProps} />
       ) : (
         <>
           {/* Kebun Nusantara (Default): Classic Balanced Botanical Flow */}

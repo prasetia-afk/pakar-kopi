@@ -2581,7 +2581,7 @@ export default function App() {
       <main className="max-w-7xl mx-auto px-3 sm:px-5 py-3.5 sm:py-4 space-y-4">
         {offlineReadiness.swState === 'update_available' && (
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200 no-print">
-            <span>Versi terbaru aplikasi siap digunakan offline. Muat ulang untuk memperbarui.</span>
+            <span>Versi terbaru aplikasi sudah tersedia. Ketuk untuk memuat ulang.</span>
             <button
               type="button"
               onClick={() => void applyOfflineAppUpdate()}
@@ -2815,6 +2815,7 @@ export default function App() {
             onDeleteHotspot={handleDeleteHotspot}
             onUpdateBlock={(updated) => handleSaveBlock(updated, false)}
             onOpenNewBlockModal={() => setBlockModalMode('create')}
+            themeStyle={themeStyle}
           />
         )}
 
